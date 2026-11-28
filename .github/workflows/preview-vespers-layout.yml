@@ -31,12 +31,16 @@ jobs:
           BUNDLE=$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$APP/Info.plist")
           xcrun simctl status_bar "$DEVICE" override --time '9:41' --dataNetwork wifi --wifiMode active --wifiBars 3 --cellularMode active --cellularBars 4 --batteryState charged --batteryLevel 100
           xcrun simctl privacy "$DEVICE" grant calendar "$BUNDLE" || true
+          /usr/libexec/PlistBuddy -c 'Print :CFBundleIcons:CFBundleAlternateIcons:PurpleIcon' "$APP/Info.plist"
           xcrun simctl launch "$DEVICE" "$BUNDLE"
           sleep 6
           mkdir -p preview
-          xcrun simctl io "$DEVICE" screenshot preview/vespers-initial.png
-          sleep 2
-          xcrun simctl io "$DEVICE" screenshot preview/vespers-calendar.png
+          xcrun simctl io "$DEVICE" screenshot preview/vespers-crimson.png
+          xcrun simctl spawn "$DEVICE" defaults write "$BUNDLE" vespers.purpleTheme -bool YES
+          xcrun simctl terminate "$DEVICE" "$BUNDLE" || true
+          xcrun simctl launch "$DEVICE" "$BUNDLE"
+          sleep 3
+          xcrun simctl io "$DEVICE" screenshot preview/vespers-purple.png
       - uses: actions/upload-artifact@v4
         with:
           name: vespers-layout-preview

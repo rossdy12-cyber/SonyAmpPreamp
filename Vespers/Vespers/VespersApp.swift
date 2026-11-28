@@ -1,14 +1,86 @@
 import SwiftUI
 import EventKit
+import UIKit
+
+private enum VespersTheme: String {
+    case crimson
+    case purple
+
+    var accent: Color {
+        switch self {
+        case .crimson: return Color(red: 0.96, green: 0.12, blue: 0.25)
+        case .purple: return Color(red: 0.70, green: 0.43, blue: 1.0)
+        }
+    }
+
+    var background: Color {
+        switch self {
+        case .crimson: return Color(red: 0.035, green: 0.006, blue: 0.015)
+        case .purple: return Color(red: 0.018, green: 0.006, blue: 0.035)
+        }
+    }
+
+    var panel: Color {
+        switch self {
+        case .crimson: return Color(red: 0.085, green: 0.014, blue: 0.029)
+        case .purple: return Color(red: 0.070, green: 0.025, blue: 0.110)
+        }
+    }
+
+    var muted: Color {
+        switch self {
+        case .crimson: return Color(red: 0.91, green: 0.72, blue: 0.78)
+        case .purple: return Color(red: 0.83, green: 0.74, blue: 0.94)
+        }
+    }
+}
+
+@MainActor
+private final class VespersAppearance: ObservableObject {
+    @Published var isPurpleTheme: Bool {
+        didSet { UserDefaults.standard.set(isPurpleTheme, forKey: "vespers.purpleTheme") }
+    }
+    @Published private(set) var isChangingIcon = false
+    @Published private(set) var iconError: String?
+
+    init() {
+        isPurpleTheme = UserDefaults.standard.bool(forKey: "vespers.purpleTheme")
+    }
+
+    var theme: VespersTheme { isPurpleTheme ? .purple : .crimson }
+
+    func changeAppIcon() {
+        guard UIApplication.shared.supportsAlternateIcons else {
+            iconError = "This installation does not support alternate app icons."
+            return
+        }
+        let iconName = isPurpleTheme ? "PurpleIcon" : nil
+        guard UIApplication.shared.alternateIconName != iconName else { return }
+        isChangingIcon = true
+        iconError = nil
+        UIApplication.shared.setAlternateIconName(iconName) { [weak self] error in
+            self?.isChangingIcon = false
+            if let error {
+                self?.iconError = "Could not change the app icon: \(error.localizedDescription)"
+            } else {
+                self?.iconError = nil
+            }
+        }
+    }
+}
 
 @main
 struct VespersApp: App {
     @StateObject private var calendar = VespersCalendarStore()
+    @StateObject private var appearance = VespersAppearance()
 
     var body: some Scene {
         WindowGroup {
             VespersRootView()
                 .environmentObject(calendar)
+                .environmentObject(appearance)
+                .preferredColorScheme(.dark)
+                .tint(appearance.theme.accent)
                 .task { await calendar.refreshAuthorizationAndEvents() }
         }
     }
@@ -79,10 +151,12 @@ final class VespersCalendarStore: ObservableObject {
 
 struct VespersRootView: View {
     @EnvironmentObject private var calendarStore: VespersCalendarStore
+    @EnvironmentObject private var appearance: VespersAppearance
     @Environment(\.scenePhase) private var scenePhase
     @State private var displayedMonth = Calendar.current.startOfDay(for: Date())
     @State private var selectedDate = Calendar.current.startOfDay(for: Date())
     @State private var showingNewEvent = false
+    @State private var showingAppearance = false
 
     private let calendar = Calendar.current
     private let columns = Array(repeating: GridItem(.flexible(), spacing: 0), count: 7)
@@ -110,26 +184,41 @@ struct VespersRootView: View {
 
     var body: some View {
         NavigationStack {
-            VStack(spacing: 12) {
-                monthNavigation
-                weekdayHeader
-                monthGrid
-                Divider()
-                selectedDayHeader
-                eventList
+            ZStack {
+                appearance.theme.background.ignoresSafeArea()
+                VStack(spacing: 12) {
+                    monthNavigation
+                    weekdayHeader
+                    monthGrid
+                    Divider()
+                    selectedDayHeader
+                    eventList
+                }
+                .padding(.horizontal)
+                .padding(.top, 8)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             }
-            .padding(.horizontal)
-            .padding(.top, 8)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             .navigationTitle("Calendar")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button { showingAppearance = true } label: {
+                        Image(systemName: "paintpalette")
+                    }
+                    .accessibilityLabel("Appearance")
+                }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button { showingNewEvent = true } label: {
                         Image(systemName: "plus")
                     }
                     .accessibilityLabel("Add event")
                 }
+            }
+            .toolbarBackground(appearance.theme.background, for: .navigationBar)
+            .toolbarBackground(.visible, for: .navigationBar)
+            .sheet(isPresented: $showingAppearance) {
+                VespersAppearanceSheet()
+                    .environmentObject(appearance)
             }
             .sheet(isPresented: $showingNewEvent) {
                 VespersNewEventSheet(date: selectedDate, store: calendarStore.store, calendars: calendarStore.calendars) {
@@ -144,6 +233,8 @@ struct VespersRootView: View {
                 calendarStore.loadEvents(around: displayedMonth)
             }
         }
+        .preferredColorScheme(.dark)
+        .tint(appearance.theme.accent)
     }
 
     private var monthNavigation: some View {
@@ -156,6 +247,9 @@ struct VespersRootView: View {
             Spacer()
             Text(displayedMonth.formatted(.dateTime.month(.wide).year()))
                 .font(.title2.weight(.semibold))
+                .foregroundStyle(appearance.theme.muted)
+                .lineLimit(1)
+                .minimumScaleFactor(0.78)
                 .accessibilityAddTraits(.isHeader)
             Spacer()
 
@@ -208,13 +302,13 @@ struct VespersRootView: View {
             VStack(spacing: 3) {
                 Text(date.formatted(.dateTime.day()))
                     .font(.body)
-                    .foregroundStyle(isSelected ? Color.white : Color.primary)
+                    .foregroundStyle(isSelected ? Color.white : appearance.theme.muted)
                     .frame(width: 34, height: 34)
                     .background {
-                        if isSelected { Circle().fill(Color.accentColor) }
+                        if isSelected { Circle().fill(appearance.theme.accent) }
                     }
                 Circle()
-                    .fill(hasEvents ? Color.accentColor : Color.clear)
+                    .fill(hasEvents ? appearance.theme.accent : Color.clear)
                     .frame(width: 4, height: 4)
             }
             .frame(maxWidth: .infinity, minHeight: 48)
@@ -259,17 +353,19 @@ struct VespersRootView: View {
                 HStack(spacing: 12) {
                     Text(event.isAllDay ? "All day" : event.startDate.formatted(date: .omitted, time: .shortened))
                         .font(.subheadline)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(appearance.theme.muted)
                         .frame(minWidth: 62, alignment: .leading)
                     VStack(alignment: .leading, spacing: 3) {
                         Text((event.title?.isEmpty == false ? event.title : nil) ?? "Untitled event")
                             .font(.body)
+                            .foregroundStyle(appearance.theme.muted)
                         Text(event.calendar.title)
                             .font(.caption)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(appearance.theme.muted.opacity(0.72))
                     }
                 }
                 .padding(.vertical, 4)
+                .listRowBackground(appearance.theme.panel)
             }
             .listStyle(.plain)
             .scrollContentBackground(.hidden)
@@ -283,6 +379,70 @@ struct VespersRootView: View {
             selectedDate = interval.start
         }
     }
+}
+
+// MARK: - Appearance
+
+private struct VespersAppearanceSheet: View {
+    @EnvironmentObject private var appearance: VespersAppearance
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section("Calendar theme") {
+                    Toggle(isOn: $appearance.isPurpleTheme) {
+                        VStack(alignment: .leading, spacing: 5) {
+                            Text("Purple & Black")
+                                .font(.body.weight(.semibold))
+                                .foregroundStyle(appearance.theme.muted)
+                            Text(appearance.isPurpleTheme
+                                 ? "Purple is on. Turn off for Vampire Red & Black."
+                                 : "Off means Vampire Red & Black.")
+                                .font(.footnote)
+                                .foregroundStyle(appearance.theme.muted.opacity(0.72))
+                        }
+                    }
+                    .tint(appearance.theme.accent)
+                    .accessibilityLabel("Purple and black theme")
+                }
+
+                Section("App icon") {
+                    Label(
+                        appearance.isPurpleTheme ? "Purple & Black icon" : "Vampire Red & Black icon",
+                        systemImage: "app"
+                    )
+                    Button("Change App Icon") { appearance.changeAppIcon() }
+                        .disabled(appearance.isChangingIcon)
+                    Text("Icon changes are separate from the theme switch and may require confirmation from iOS.")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                    Text("Lauren can keep Purple & Black on her phone; your theme and icon preferences are stored separately on this device.")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                    if let iconError = appearance.iconError {
+                        Text(iconError)
+                            .font(.footnote)
+                            .foregroundStyle(.red)
+                    }
+                }
+            }
+            .scrollContentBackground(.hidden)
+            .background(appearance.theme.background.ignoresSafeArea())
+            .tint(appearance.theme.accent)
+            .navigationTitle("Appearance")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbarBackground(appearance.theme.background, for: .navigationBar)
+            .toolbarBackground(.visible, for: .navigationBar)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done") { dismiss() }
+                }
+            }
+        }
+        .preferredColorScheme(.dark)
+    }
+
 }
 
 // MARK: - Create an event

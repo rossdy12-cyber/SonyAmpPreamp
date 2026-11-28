@@ -23,7 +23,7 @@ jobs:
           cd Vespers
           DEVICE=$(xcrun simctl list devices available | grep -m1 -E 'iPhone 17 Pro \(' | sed -E 's/.*\(([0-9A-F-]+)\).*/\1/')
           test -n "$DEVICE"
-          xcodebuild build -project Vespers.xcodeproj -scheme Vespers -configuration Debug -destination "platform=iOS Simulator,id=$DEVICE" -derivedDataPath build SWIFT_ACTIVE_COMPILATION_CONDITIONS='$(inherited) VESPERS_LAYOUT_DEBUG' CODE_SIGNING_ALLOWED=NO
+          xcodebuild build -project Vespers.xcodeproj -scheme Vespers -configuration Debug -destination "platform=iOS Simulator,id=$DEVICE" -derivedDataPath build CODE_SIGNING_ALLOWED=NO
           APP="build/Build/Products/Debug-iphonesimulator/Vespers.app"
           xcrun simctl boot "$DEVICE" || true
           xcrun simctl bootstatus "$DEVICE" -b
@@ -31,6 +31,7 @@ jobs:
           BUNDLE=$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$APP/Info.plist")
           xcrun simctl privacy "$DEVICE" grant calendar "$BUNDLE" || true
           xcrun simctl launch "$DEVICE" "$BUNDLE"
+          sleep 6
           mkdir -p preview
           xcrun simctl io "$DEVICE" screenshot preview/vespers-initial.png
           sleep 2

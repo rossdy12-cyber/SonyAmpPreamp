@@ -17,6 +17,8 @@ settings:
     CODE_SIGNING_ALLOWED: "NO"
     DEVELOPMENT_TEAM: ""
     GENERATE_INFOPLIST_FILE: YES
+    INFOPLIST_KEY_UILaunchScreen_Generation: YES
+    INFOPLIST_KEY_UILaunchScreen_BackgroundColor: LaunchBackground
     INFOPLIST_KEY_UIUserInterfaceStyle: Dark
     INFOPLIST_KEY_UIStatusBarStyle: UIStatusBarStyleLightContent
     INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone: UIInterfaceOrientationPortrait
@@ -37,8 +39,8 @@ targets:
       base:
         PRODUCT_NAME: Vespers
         PRODUCT_BUNDLE_IDENTIFIER: app.keepwatch.vespers
-        MARKETING_VERSION: "1.2.14"
-        CURRENT_PROJECT_VERSION: "18"
+        MARKETING_VERSION: "1.2.15"
+        CURRENT_PROJECT_VERSION: "19"
         TARGETED_DEVICE_FAMILY: "1,2"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         INFOPLIST_KEY_CFBundleDisplayName: Vespers

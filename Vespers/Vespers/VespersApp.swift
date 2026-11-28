@@ -1,6 +1,5 @@
 import SwiftUI
 import EventKit
-import UIKit
 
 @main
 struct VespersApp: App {
@@ -108,22 +107,6 @@ struct VespersRootView: View {
 
     private var selectedEvents: [EKEvent] { calendarStore.events(on: selectedDate) }
 
-    #if VESPERS_WINDOW_DEBUG
-    private var windowDebugText: String {
-        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
-        guard let scene = scenes.first else { return "No UIWindowScene" }
-        let screen = scene.screen.bounds
-        let windows = scene.windows.enumerated().map { index, window in
-            let frame = window.frame
-            let bounds = window.bounds
-            let transform = window.transform
-            let rootFrame = window.rootViewController?.view.frame ?? .zero
-            let safe = window.safeAreaInsets
-            return String(format: "W%d frame %.0f,%.0f %.0fx%.0f bounds %.0fx%.0f xform %.2f/%.2f root %.0fx%.0f safe %.0f/%.0f key %@", index, frame.minX, frame.minY, frame.width, frame.height, bounds.width, bounds.height, transform.a, transform.d, rootFrame.width, rootFrame.height, safe.top, safe.bottom, window.isKeyWindow.description)
-        }
-        return ( [String(format: "SCREEN %.0fx%.0f", screen.width, screen.height)] + windows ).joined(separator: "\\n")
-    }
-    #endif
 
     var body: some View {
         NavigationStack {
@@ -160,18 +143,6 @@ struct VespersRootView: View {
             .onReceive(NotificationCenter.default.publisher(for: .EKEventStoreChanged)) { _ in
                 calendarStore.loadEvents(around: displayedMonth)
             }
-            #if VESPERS_WINDOW_DEBUG
-            .overlay(alignment: .topLeading) {
-                Text(windowDebugText)
-                    .font(.system(size: 9, weight: .bold, design: .monospaced))
-                    .foregroundStyle(.black)
-                    .padding(5)
-                    .background(Color.yellow.opacity(0.88))
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                    .padding(.top, 60)
-                    .allowsHitTesting(false)
-            }
-            #endif
         }
     }
 

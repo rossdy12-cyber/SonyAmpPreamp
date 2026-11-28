@@ -178,7 +178,7 @@ struct VespersRootView: View {
         #if VESPERS_LAYOUT_DEBUG
         .overlay(alignment: .topLeading) {
             GeometryReader { root in
-                Text("ROOT \(Int(root.size.width))x\(Int(root.size.height)) safe \(Int(root.safeAreaInsets.top))/\(Int(root.safeAreaInsets.bottom))\\nSCREEN \(Int(screenBounds.width))x\(Int(screenBounds.height)) window \(Int(windowScene?.windows.first(where: \\.isKeyWindow)?.bounds.height ?? -1))\\nINSETS \(Int(topSafeInset))/\(Int(bottomSafeInset))")
+                Text("ROOT \(Int(root.size.width))x\(Int(root.size.height)) safe \(Int(root.safeAreaInsets.top))/\(Int(root.safeAreaInsets.bottom))\\nSCREEN \(Int(screenBounds.width))x\(Int(screenBounds.height)) window \(Int(windowScene?.windows.first(where: { $0.isKeyWindow })?.bounds.height ?? -1))\\nINSETS \(Int(topSafeInset))/\(Int(bottomSafeInset))")
                     .font(.system(size: 12, weight: .bold, design: .monospaced))
                     .foregroundStyle(.yellow)
                     .padding(5)

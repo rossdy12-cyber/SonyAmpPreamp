@@ -10,7 +10,8 @@ private enum KeyboardPalette {
 }
 
 final class KeyboardViewController: UIInputViewController {
-    private var isUppercase = true
+    private var isUppercase = false
+    private var isShiftLocked = false
     private var isNumbers = false
     private var isSymbols = false
     private let stack = UIStackView()
@@ -39,7 +40,7 @@ final class KeyboardViewController: UIInputViewController {
             stack.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 4),
             stack.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -4),
             stack.topAnchor.constraint(equalTo: view.topAnchor, constant: 8),
-            stack.bottomAnchor.constraint(equalTo: view.bottomAnchor, constant: -8)
+            stack.bottomAnchor.constraint(equalTo: view.bottomAnchor, constant: 0)
         ])
         rebuildKeys()
     }
@@ -211,7 +212,12 @@ final class KeyboardViewController: UIInputViewController {
               let kind = KeyKind(rawValue: rawKind) else { return }
         switch kind {
         case .shift:
-            isUppercase.toggle()
+            if isUppercase && !isShiftLocked {
+                isShiftLocked = true
+            } else {
+                isUppercase.toggle()
+                isShiftLocked = false
+            }
             rebuildKeys()
         case .delete:
             textDocumentProxy.deleteBackward()
@@ -236,7 +242,10 @@ final class KeyboardViewController: UIInputViewController {
             break
         case .letter:
             textDocumentProxy.insertText(title)
-            if isUppercase && !isNumbers { isUppercase = false; rebuildKeys() }
+            if isUppercase && !isShiftLocked && !isNumbers {
+                isUppercase = false
+                rebuildKeys()
+            }
         }
     }
 

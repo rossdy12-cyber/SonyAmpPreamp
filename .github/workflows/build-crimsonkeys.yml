@@ -50,8 +50,8 @@ jobs:
               ext = plistlib.loads(z.read(ext_path + 'Info.plist'))
               assert main['CFBundleIdentifier'] == 'com.ross.crimsonkeys'
               assert ext['CFBundleIdentifier'] == 'com.ross.crimsonkeys.keyboard'
-              assert main['CFBundleShortVersionString'] == ext['CFBundleShortVersionString'] == '1.0.4'
-              assert main['CFBundleVersion'] == ext['CFBundleVersion'] == '5'
+              assert main['CFBundleShortVersionString'] == ext['CFBundleShortVersionString'] == '1.0.5'
+              assert main['CFBundleVersion'] == ext['CFBundleVersion'] == '6'
               attrs = ext['NSExtension']['NSExtensionAttributes']
               assert ext['NSExtension']['NSExtensionPointIdentifier'] == 'com.apple.keyboard-service'
               assert attrs['RequestsOpenAccess'] is False
@@ -73,7 +73,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          ASSET='Crimson_Keys__com.ross.crimsonkeys__1.0.4.ipa'
+          ASSET='Crimson_Keys__com.ross.crimsonkeys__1.0.5.ipa'
           cp CrimsonKeys/out/CrimsonKeys-unsigned.ipa "$ASSET"
           gh release view store-upload --repo rossdy12-cyber/SonyAmpPreamp >/dev/null 2>&1 || \
             gh release create store-upload --repo rossdy12-cyber/SonyAmpPreamp --title 'Stark Store upload relay' --notes 'Unsigned IPAs for the NAS relay to sign and publish'

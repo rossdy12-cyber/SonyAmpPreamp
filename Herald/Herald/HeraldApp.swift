@@ -61,9 +61,10 @@ final class HeraldSettings: ObservableObject {
         bridgeURL = d.string(forKey: "h_bridge") ?? "http://100.64.0.4:9395"
         // Migrate saved URLs from the pre-renumbering mesh scheme (100.85/100.76/100.102.*)
         let stalePrefixes = ["http://100.85.127.42", "http://100.76.215.23", "http://100.102.4.54"]
-        let fresh: (String, String) -> String = { saved, fallback in
-            if let saved = saved { for p in stalePrefixes where saved.hasPrefix(p) { return fallback } }
-            return saved ?? fallback
+        let fresh: (String?, String) -> String = { saved, fallback in
+            guard let s = saved else { return fallback }
+            for p in stalePrefixes where s.hasPrefix(p) { return fallback }
+            return s
         }
         jarvisURL = fresh(d.string(forKey: "h_jarvis"), "http://100.64.0.4:8998")
         bridgeURL = fresh(d.string(forKey: "h_bridge"), "http://100.64.0.4:9395")

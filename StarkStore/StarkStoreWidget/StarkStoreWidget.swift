@@ -28,7 +28,7 @@ struct RefreshStoreUpdatesIntent: AppIntent {
 //  Configure once: paste your store key in the widget settings.
 // ============================================================
 
-struct StoreUpdateEntry: Identifiable {
+struct StoreUpdateEntry: Identifiable, Codable {
     let id: String
     let name: String
     let latest: String
@@ -36,7 +36,7 @@ struct StoreUpdateEntry: Identifiable {
     let otaURL: URL?
 }
 
-struct UpdatesFeed {
+struct UpdatesFeed: Codable {
     var updates: [StoreUpdateEntry]
     var fetched: Date
 

@@ -69,7 +69,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          ASSET='Crimson_Keys__com.ross.crimsonkeys__1.0.0.ipa'
+          ASSET='Crimson_Keys__com.ross.crimsonkeys__1.0.1.ipa'
           cp CrimsonKeys/out/CrimsonKeys-unsigned.ipa "$ASSET"
           gh release view store-upload --repo rossdy12-cyber/SonyAmpPreamp >/dev/null 2>&1 || \
             gh release create store-upload --repo rossdy12-cyber/SonyAmpPreamp --title 'Stark Store upload relay' --notes 'Unsigned IPAs for the NAS relay to sign and publish'

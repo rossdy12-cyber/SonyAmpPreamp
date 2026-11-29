@@ -20,15 +20,17 @@ private struct CrimsonFeature: Identifiable {
 
 private enum CrimsonPalette {
     static let ink = Color(red: 0.035, green: 0.025, blue: 0.035)
-    static let panel = Color(red: 0.075, green: 0.035, blue: 0.045)
-    static let blood = Color(red: 0.56, green: 0.035, blue: 0.105)
-    static let ruby = Color(red: 0.88, green: 0.12, blue: 0.24)
-    static let rose = Color(red: 1.0, green: 0.38, blue: 0.42)
+    static let panel = Color(red: 0.075, green: 0.015, blue: 0.028)
+    static let blood = Color(red: 0.70, green: 0.018, blue: 0.10)
+    static let ruby = Color(red: 1.0, green: 0.055, blue: 0.19)
+    static let rose = Color(red: 1.0, green: 0.20, blue: 0.34)
     static let bone = Color(red: 0.95, green: 0.88, blue: 0.83)
     static let muted = Color(red: 0.55, green: 0.43, blue: 0.43)
 }
 
 struct CrimsonKeysHomeView: View {
+    @State private var typingTest = ""
+
     private let features = [
         CrimsonFeature(icon: "keyboard", title: "A full iPhone keyboard", subtitle: "QWERTY, shift, delete, return, numbers and symbols."),
         CrimsonFeature(icon: "moon.stars.fill", title: "Vampire red & black", subtitle: "A dark velvet deck with vivid crimson accents."),
@@ -41,6 +43,7 @@ struct CrimsonKeysHomeView: View {
             ScrollView(showsIndicators: false) {
                 VStack(spacing: 22) {
                     header
+                    liveKeyboardTest
                     KeyboardMockup()
                     VStack(spacing: 12) {
                         ForEach(features) { feature in
@@ -85,6 +88,32 @@ struct CrimsonKeysHomeView: View {
                 .padding(.top, 22)
             }
         }
+    }
+
+    private var liveKeyboardTest: some View {
+        VStack(alignment: .leading, spacing: 9) {
+            HStack(spacing: 8) {
+                Circle().fill(CrimsonPalette.ruby).frame(width: 8, height: 8)
+                Text("TRY YOUR KEYBOARD")
+                    .font(.system(size: 11, weight: .bold, design: .serif))
+                    .tracking(1.3)
+                    .foregroundStyle(CrimsonPalette.rose)
+            }
+            TextField("Tap here to type…", text: $typingTest, axis: .vertical)
+                .font(.system(size: 16, design: .rounded))
+                .foregroundStyle(CrimsonPalette.bone)
+                .tint(CrimsonPalette.rose)
+                .padding(13)
+                .background(Color.black.opacity(0.72), in: RoundedRectangle(cornerRadius: 11))
+                .overlay(RoundedRectangle(cornerRadius: 11).stroke(CrimsonPalette.ruby.opacity(0.8), lineWidth: 1))
+            Text("When the keyboard opens, tap and hold 🌐 at the bottom-left and choose Crimson Keys.")
+                .font(.system(size: 12))
+                .foregroundStyle(CrimsonPalette.muted)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(14)
+        .background(CrimsonPalette.panel, in: RoundedRectangle(cornerRadius: 17))
+        .overlay(RoundedRectangle(cornerRadius: 17).stroke(CrimsonPalette.ruby.opacity(0.5), lineWidth: 1))
     }
 
     private var header: some View {
@@ -172,8 +201,8 @@ private struct KeyboardMockup: View {
             .foregroundStyle(CrimsonPalette.bone)
             .frame(maxWidth: width == nil ? .infinity : nil)
             .frame(width: width, height: 39)
-            .background(Color(red: 0.16, green: 0.09, blue: 0.10), in: RoundedRectangle(cornerRadius: 7))
-            .overlay(RoundedRectangle(cornerRadius: 7).stroke(CrimsonPalette.ruby.opacity(0.11), lineWidth: 0.7))
+            .background(Color(red: 0.34, green: 0.018, blue: 0.075), in: RoundedRectangle(cornerRadius: 7))
+            .overlay(RoundedRectangle(cornerRadius: 7).stroke(CrimsonPalette.ruby.opacity(0.75), lineWidth: 1))
             .shadow(color: .black.opacity(0.3), radius: 2, y: 2)
     }
 
@@ -190,6 +219,6 @@ private struct KeyboardMockup: View {
             .font(.system(size: title.count > 3 ? 11 : 13, weight: .semibold, design: .rounded))
             .foregroundStyle(CrimsonPalette.bone)
             .frame(width: width, height: 39)
-            .background(title == "return" ? CrimsonPalette.blood : Color(red: 0.12, green: 0.065, blue: 0.08), in: RoundedRectangle(cornerRadius: 7))
+            .background(title == "return" ? CrimsonPalette.ruby : Color(red: 0.24, green: 0.012, blue: 0.052), in: RoundedRectangle(cornerRadius: 7))
     }
 }

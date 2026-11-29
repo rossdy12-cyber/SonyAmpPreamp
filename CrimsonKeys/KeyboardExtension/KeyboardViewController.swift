@@ -1,10 +1,10 @@
 import UIKit
 
 private enum KeyboardPalette {
-    static let background = UIColor(red: 0.035, green: 0.025, blue: 0.035, alpha: 1)
-    static let key = UIColor(red: 0.16, green: 0.09, blue: 0.10, alpha: 1)
-    static let accessory = UIColor(red: 0.30, green: 0.045, blue: 0.07, alpha: 1)
-    static let accent = UIColor(red: 0.88, green: 0.12, blue: 0.24, alpha: 1)
+    static let background = UIColor(red: 0.012, green: 0.008, blue: 0.012, alpha: 1)
+    static let key = UIColor(red: 0.36, green: 0.012, blue: 0.075, alpha: 1)
+    static let accessory = UIColor(red: 0.68, green: 0.015, blue: 0.12, alpha: 1)
+    static let accent = UIColor(red: 1.0, green: 0.08, blue: 0.22, alpha: 1)
     static let text = UIColor(red: 0.96, green: 0.90, blue: 0.86, alpha: 1)
     static let muted = UIColor(red: 0.61, green: 0.49, blue: 0.49, alpha: 1)
 }
@@ -160,7 +160,7 @@ final class KeyboardViewController: UIInputViewController {
         button.titleLabel?.lineBreakMode = .byClipping
         button.layer.cornerRadius = 6
         button.layer.borderWidth = 0.6
-        button.layer.borderColor = KeyboardPalette.accent.withAlphaComponent(0.14).cgColor
+        button.layer.borderColor = KeyboardPalette.accent.withAlphaComponent(0.62).cgColor
         button.backgroundColor = background(for: kind)
         button.setTitleColor(color(for: kind), for: .normal)
         button.addTarget(self, action: #selector(keyPressed(_:)), for: .touchUpInside)
@@ -177,7 +177,7 @@ final class KeyboardViewController: UIInputViewController {
         case .letter, .space: return KeyboardPalette.key
         case .returnKey: return KeyboardPalette.accessory
         case .suggestion: return .clear
-        case .shift, .delete, .mode, .action: return UIColor(red: 0.12, green: 0.055, blue: 0.07, alpha: 1)
+        case .shift, .delete, .mode, .action: return UIColor(red: 0.25, green: 0.008, blue: 0.045, alpha: 1)
         }
     }
 

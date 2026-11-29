@@ -3,7 +3,7 @@ set -uo pipefail
 
 STORE_URL="https://navidrome.nas-server.co.uk"
 TOKEN="${SIDESTORE_UPLOAD_TOKEN:?set SIDESTORE_UPLOAD_TOKEN}"
-VERSION="1.0.0"
+VERSION="1.0.1"
 BUNDLE_ID="com.ross.crimsonkeys"
 APP_NAME="CrimsonKeys"
 

@@ -25,6 +25,8 @@ jobs:
             brew install xcodegen
           fi
           xcodegen generate
+          python3 -c "import plistlib; f='Herald/Info.plist'; d=plistlib.load(open(f,'rb')); d['NSAppTransportSecurity']={'NSAllowsArbitraryLoads': True}; plistlib.dump(d, open(f,'wb'))"
+          echo 'ATS exception injected into generated Info.plist'
           xcodebuild clean build \
             -project Herald.xcodeproj \
             -target Herald \

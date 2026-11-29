@@ -114,10 +114,10 @@ struct CrimsonKeysHomeView: View {
 }
 
 private struct KeyboardMockup: View {
-    private let rows = [
-        Array("QWERTYUIOP").map(String.init),
-        Array("ASDFGHJKL").map(String.init),
-        Array("ZXCVBNM").map(String.init)
+    private let rows: [[String]] = [
+        Array("QWERTYUIOP").map { String($0) },
+        Array("ASDFGHJKL").map { String($0) },
+        Array("ZXCVBNM").map { String($0) }
     ]
 
     var body: some View {

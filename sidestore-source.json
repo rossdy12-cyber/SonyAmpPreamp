@@ -14,6 +14,14 @@
       "iconURL": "https://navidrome.nas-server.co.uk/sidestore/AppIcon.png",
       "versions": [
         {
+          "version": "2.4.148",
+          "date": "2026-11-29",
+          "localizedDescription": "v2.4.148: Herald v1.0.2: drop GENERATE_INFOPLIST_FILE (it stripped NSAppTransportSecurity \u2014 HTTP calls were ATS-blocked on device)",
+          "downloadURL": "https://github.com/rossdy12-cyber/SonyAmpPreamp/releases/download/v2.4.148/SonyAmpPreamp.ipa",
+          "size": 668204,
+          "minOSVersion": "16.0"
+        },
+        {
           "version": "2.4.147",
           "date": "2026-11-29",
           "localizedDescription": "v2.4.147: Herald v1.0.1: defaults follow the tailnet renumbering (jarvis-core + coder bridge on 100.64.0.4)",

@@ -14,6 +14,14 @@
       "iconURL": "https://navidrome.nas-server.co.uk/sidestore/AppIcon.png",
       "versions": [
         {
+          "version": "2.4.153",
+          "date": "2026-11-29",
+          "localizedDescription": "v2.4.153: Herald: fix workflow YAML (block-scalar-safe single-line plist writer)",
+          "downloadURL": "https://github.com/rossdy12-cyber/SonyAmpPreamp/releases/download/v2.4.153/SonyAmpPreamp.ipa",
+          "size": 668203,
+          "minOSVersion": "16.0"
+        },
+        {
           "version": "2.4.152",
           "date": "2026-11-29",
           "localizedDescription": "v2.4.152: Herald v1.0.2 b5: CI writes the complete Info.plist (GENERATE_INFOPLIST_FILE ignores file content in Xcode 26 \u2014 mic/speech/ATS all moved into the file)",

@@ -14,6 +14,14 @@
       "iconURL": "https://navidrome.nas-server.co.uk/sidestore/AppIcon.png",
       "versions": [
         {
+          "version": "2.4.168",
+          "date": "2026-11-29",
+          "localizedDescription": "v2.4.168: StarkStore widget CFBundleVersion aligned to 13",
+          "downloadURL": "https://github.com/rossdy12-cyber/SonyAmpPreamp/releases/download/v2.4.168/SonyAmpPreamp.ipa",
+          "size": 668203,
+          "minOSVersion": "16.0"
+        },
+        {
           "version": "2.4.167",
           "date": "2026-11-29",
           "localizedDescription": "v2.4.167: StarkStoreWidget: Codable conformance for the cached feed",

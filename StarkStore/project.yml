@@ -67,7 +67,7 @@ targets:
     settings:
       base:
         PRODUCT_NAME: StarkStoreWidget
-        PRODUCT_BUNDLE_IDENTIFIER: com.ross.starkstore.widget
+        PRODUCT_BUNDLE_IDENTIFIER: app.starkstore.client.widget
         CODE_SIGN_STYLE: Manual
         CODE_SIGN_IDENTITY: ""
         CODE_SIGNING_REQUIRED: "NO"

@@ -1,0 +1,62 @@
+name: Build Herald IPA (Action Button Voice Herald)
+
+on:
+  push:
+    branches: [ main, master ]
+    paths:
+      - 'Herald/**'
+      - '.github/workflows/build-herald.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-herald:
+    runs-on: macos-latest
+    steps:
+      - name: Checkout Source
+        uses: actions/checkout@v4
+
+      - name: Generate Xcode Project & Build Herald (Unsigned)
+        working-directory: Herald
+        run: |
+          if ! command -v xcodegen &> /dev/null; then
+            brew install xcodegen
+          fi
+          xcodegen generate
+          xcodebuild clean build \
+            -project Herald.xcodeproj \
+            -target Herald \
+            -configuration Release \
+            -sdk iphoneos \
+            SYMROOT="$PWD/build" \
+            CODE_SIGN_IDENTITY="" \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGNING_ALLOWED=NO
+
+      - name: Package Unsigned IPA
+        working-directory: Herald
+        run: |
+          APP_PATH=$(find build/Release-iphoneos -maxdepth 1 -name "*.app" | head -1)
+          mkdir -p Payload
+          cp -R "$APP_PATH" Payload/
+          zip -qry Herald-unsigned.ipa Payload
+          ls -la Herald-unsigned.ipa
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Herald-ipa
+          path: Herald/Herald-unsigned.ipa
+
+      - name: Publish to Stark Store (GitHub release relay)
+        if: github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          VER=$(python3 -c "import zipfile,plistlib; z=zipfile.ZipFile('Herald/Herald-unsigned.ipa'); info=[n for n in z.namelist() if n.endswith('.app/Info.plist')][0]; print(plistlib.loads(z.read(info))['CFBundleShortVersionString'])")
+          ASSET="Herald__com.ross.herald__${VER}.ipa"
+          cp Herald/Herald-unsigned.ipa "$ASSET"
+          gh release view store-upload --repo rossdy12-cyber/SonyAmpPreamp >/dev/null 2>&1 ||             gh release create store-upload --repo rossdy12-cyber/SonyAmpPreamp --title "Stark Store upload relay" --notes "Unsigned IPAs for the NAS relay to sign and publish"
+          gh release upload store-upload "$ASSET" --repo rossdy12-cyber/SonyAmpPreamp --clobber
+          echo "RELEASED: $ASSET - the NAS relay will sign and publish it within ~2 minutes"

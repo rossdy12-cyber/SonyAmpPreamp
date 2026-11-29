@@ -212,7 +212,7 @@ extension View {
 
 // MARK: - Widget declaration
 
-struct StarkStoreWidget: Widget {
+struct StarkStoreUpdatesWidget: Widget {
     var body: some WidgetConfiguration {
         AppIntentConfiguration(
             kind: "StarkStoreUpdates",
@@ -224,5 +224,12 @@ struct StarkStoreWidget: Widget {
         .configurationDisplayName("Stark Store Updates")
         .description("Installed apps with updates waiting — tap to install.")
         .supportedFamilies([.systemSmall, .systemMedium])
+    }
+}
+
+@main
+struct StarkStoreWidgetBundle: WidgetBundle {
+    var body: some Widget {
+        StarkStoreUpdatesWidget()
     }
 }

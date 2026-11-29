@@ -14,6 +14,14 @@
       "iconURL": "https://navidrome.nas-server.co.uk/sidestore/AppIcon.png",
       "versions": [
         {
+          "version": "2.4.151",
+          "date": "2026-11-29",
+          "localizedDescription": "v2.4.151: Herald: CI creates the Info.plist when xcodegen 2.48 doesn't write one (ATS was silently absent \u2014 HTTP calls ATS-blocked on device)",
+          "downloadURL": "https://github.com/rossdy12-cyber/SonyAmpPreamp/releases/download/v2.4.151/SonyAmpPreamp.ipa",
+          "size": 668203,
+          "minOSVersion": "16.0"
+        },
+        {
           "version": "2.4.150",
           "date": "2026-11-29",
           "localizedDescription": "v2.4.150: Herald: locate the generated Info.plist dynamically before ATS injection",

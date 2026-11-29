@@ -39,12 +39,16 @@ targets:
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
         INFOPLIST_KEY_CFBundleDisplayName: "Crimson Keys"
+        INFOPLIST_KEY_CFBundleShortVersionString: "1.0.1"
+        INFOPLIST_KEY_CFBundleVersion: "2"
         INFOPLIST_KEY_UILaunchScreen_Generation: YES
         INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES
     info:
       path: CrimsonKeys/Info.plist
       properties:
         CFBundleDisplayName: "Crimson Keys"
+        CFBundleShortVersionString: "1.0.1"
+        CFBundleVersion: "2"
         UILaunchScreen: {}
         UIUserInterfaceStyle: Dark
         ITSAppUsesNonExemptEncryption: false
@@ -66,10 +70,14 @@ targets:
         APPLICATION_EXTENSION_API_ONLY: YES
         GENERATE_INFOPLIST_FILE: YES
         INFOPLIST_KEY_CFBundleDisplayName: "Crimson Keys"
+        INFOPLIST_KEY_CFBundleShortVersionString: "1.0.1"
+        INFOPLIST_KEY_CFBundleVersion: "2"
     info:
       path: KeyboardExtension/Info.plist
       properties:
         CFBundleDisplayName: "Crimson Keys"
+        CFBundleShortVersionString: "1.0.1"
+        CFBundleVersion: "2"
         NSExtension:
           NSExtensionAttributes:
             IsASCIICapable: true

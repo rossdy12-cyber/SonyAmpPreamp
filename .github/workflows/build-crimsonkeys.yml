@@ -53,7 +53,8 @@ jobs:
               attrs = ext['NSExtension']['NSExtensionAttributes']
               assert ext['NSExtension']['NSExtensionPointIdentifier'] == 'com.apple.keyboard-service'
               assert attrs['RequestsOpenAccess'] is False
-              assert any(n.startswith(ext_path) and n.endswith('/KeyboardViewController') for n in z.namelist())
+              executable = ext['CFBundleExecutable']
+              assert ext_path + executable in z.namelist()
               print('Verified: Crimson Keys app, embedded keyboard service, extension executable, no Full Access request.')
           PY
 

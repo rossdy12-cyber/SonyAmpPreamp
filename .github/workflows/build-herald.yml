@@ -26,8 +26,14 @@ jobs:
           fi
           xcodegen generate
           PLIST=$(find Herald -name 'Info.plist' -not -path '*build*' | head -1)
-          echo "Info.plist at: $PLIST"
-          python3 -c "import plistlib,sys; f=sys.argv[1]; d=plistlib.load(open(f,'rb')); d['NSAppTransportSecurity']={'NSAllowsArbitraryLoads': True}; plistlib.dump(d, open(f,'wb'))" "$PLIST"
+          if [ -z "$PLIST" ]; then
+            PLIST="Herald/Info.plist"
+            python3 -c "import plistlib; d={'CFBundleDisplayName':'Herald','UILaunchScreen':{},'NSAppTransportSecurity':{'NSAllowsArbitraryLoads': True}}; plistlib.dump(d, open('Herald/Info.plist','wb'))"
+            echo "created missing Info.plist at $PLIST"
+          else
+            python3 -c "import plistlib,sys; f=sys.argv[1]; d=plistlib.load(open(f,'rb')); d['NSAppTransportSecurity']={'NSAllowsArbitraryLoads': True}; plistlib.dump(d, open(f,'wb'))" "$PLIST"
+            echo "ATS injected into $PLIST"
+          fi
           echo 'ATS exception injected into generated Info.plist'
           xcodebuild clean build \
             -project Herald.xcodeproj \

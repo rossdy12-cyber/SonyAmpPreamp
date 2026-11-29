@@ -14,6 +14,14 @@
       "iconURL": "https://navidrome.nas-server.co.uk/sidestore/AppIcon.png",
       "versions": [
         {
+          "version": "2.4.167",
+          "date": "2026-11-29",
+          "localizedDescription": "v2.4.167: StarkStoreWidget: Codable conformance for the cached feed",
+          "downloadURL": "https://github.com/rossdy12-cyber/SonyAmpPreamp/releases/download/v2.4.167/SonyAmpPreamp.ipa",
+          "size": 668203,
+          "minOSVersion": "16.0"
+        },
+        {
           "version": "2.4.166",
           "date": "2026-11-29",
           "localizedDescription": "v2.4.166: Stark Store v2.1.0 b13: instant widget refresh \u2014 interactive refresh button on the widget, WidgetCenter reload on push receipt and after app sync",

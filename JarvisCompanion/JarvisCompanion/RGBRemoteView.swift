@@ -67,7 +67,7 @@ final class RGBRemoteManager: ObservableObject {
             let devsJSON = json["devices"] as? [[String: Any]] ?? []
             devices = devsJSON.compactMap { d in
                 guard let idx = d["index"] as? Int else { return nil }
-                let zones = (d["zones"] as? [[String: Any]] ?? []).compactMap { z -> Zone? in
+                let zones = (d["zones"] as? [[String: Any]] ?? []).compactMap { z -> RGBDevice.ZoneInfo? in
                     guard let zn = z["name"] as? String else { return nil }
                     return RGBDevice.ZoneInfo(name: zn, leds: z["leds"] as? Int ?? 0, min: z["min"] as? Int ?? 0, max: z["max"] as? Int ?? 0)
                 }

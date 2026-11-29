@@ -1,6 +1,7 @@
 import SwiftUI
+import LocalAuthentication
 
-// MARK: - PC POWER // Warden bridge (wake / unlock / lock the PC from the phone)
+// MARK: - PC POWER // Warden bridge (wake / unlock / lock — Face ID gated, both PCs)
 
 struct PCPowerView: View {
     @EnvironmentObject var sync: JarvisSyncManager
@@ -9,17 +10,26 @@ struct PCPowerView: View {
     @State private var status = "Standby — the bridge runs on the PC"
     @State private var locked = false
     @State private var online = false
+    @State private var target = UserDefaults.standard.string(forKey: "pcpower_target") ?? "aether"
     @State private var timer: Timer?
 
     private let crimson = Color(red: 1.0, green: 0.09, blue: 0.27)
     private let bgDark = Color(red: 0.04, green: 0.01, blue: 0.02)
 
     private var bridgeBase: String {
-        // derive the agent URL from the connected PC host (agent lives on :9090)
-        if let url = URL(string: sync.serverHost), let host = url.host {
-            return "http://\(host):9090"
+        switch target {
+        case "work": return "http://100.64.0.3:9090"
+        default:
+            // AETHER: prefer the connected PC host, fall back to known addresses
+            if let url = URL(string: sync.serverHost), let host = url.host {
+                return "http://\(host):9090"
+            }
+            return "http://100.64.0.8:9090"
         }
-        return "http://192.168.0.185:9090"
+    }
+
+    private var targetLabel: String {
+        target == "work" ? "WORK PC" : "AETHER (THIS PC)"
     }
 
     var body: some View {
@@ -39,6 +49,18 @@ struct PCPowerView: View {
                         }
                     }
 
+                    Picker("PC", selection: Binding(get: { target }, set: { t in
+                        target = t
+                        UserDefaults.standard.set(t, forKey: "pcpower_target")
+                        status = "Target: \(t == "work" ? "WORK PC" : "AETHER")"
+                        Task { await probe() }
+                    })) {
+                        Text("AETHER (THIS PC)").tag("aether")
+                        Text("WORK PC").tag("work")
+                    }
+                    .pickerStyle(.segmented)
+                    .font(.system(size: 11, design: .monospaced))
+
                     Text(status)
                         .font(.system(size: 10, design: .monospaced))
                         .foregroundColor(.gray)
@@ -48,7 +70,7 @@ struct PCPowerView: View {
                             actionButton(icon: "sun.max.fill", label: "WAKE SCREEN", color: .orange) {
                                 await call("api/power/wake", pin: nil)
                             }
-                            actionButton(icon: "lock.open.fill", label: "UNLOCK PC", color: .green) {
+                            actionButton(icon: "lock.open.fill", label: "UNLOCK PC — FACE ID", color: .green, faceID: true) {
                                 await call("api/power/unlock", pin: pin)
                             }
                             actionButton(icon: "lock.fill", label: "LOCK PC", color: crimson) {
@@ -74,13 +96,13 @@ struct PCPowerView: View {
                                     .padding(.vertical, 8).padding(.horizontal, 16)
                                     .background(crimson).foregroundColor(.white).cornerRadius(6)
                             }
-                            Text("Stored only on this iPhone. It is sent to the bridge only when you tap UNLOCK.")
+                            Text("Stored only on this iPhone. Unlock is authorized with Face ID every time.")
                                 .font(.system(size: 9, design: .monospaced))
                                 .foregroundColor(.gray)
                         }
                     }
 
-                    Text("The bridge agent runs on the PC as SYSTEM and types the PIN into the secure lock screen. Requires the engine task (WardenBridge) — auto-starts at boot.")
+                    Text("Unlock is gated by Face ID: it authorizes the bridge to type your PIN into the secure lock screen of \(targetLabel). Engine runs as SYSTEM on both PCs — auto-starts at boot.")
                         .font(.system(size: 9, design: .monospaced))
                         .foregroundColor(.gray)
                 }
@@ -102,12 +124,18 @@ struct PCPowerView: View {
         .onDisappear { timer?.invalidate() }
     }
 
-    private func actionButton(icon: String, label: String, color: Color, action: @escaping () async -> Void) -> some View {
+    private func actionButton(icon: String, label: String, color: Color, faceID: Bool = false, action: @escaping () async -> Void) -> some View {
         Button {
-            Task { await action() }
+            if faceID {
+                authenticate("Unlock \(targetLabel)") {
+                    Task { await action() }
+                }
+            } else {
+                Task { await action() }
+            }
         } label: {
             HStack {
-                Image(systemName: icon).frame(width: 24)
+                Image(systemName: faceID ? "faceid" : icon).frame(width: 24)
                 Text(label)
                     .font(.system(size: 13, design: .monospaced).weight(.bold))
                     .foregroundColor(.white)
@@ -116,6 +144,19 @@ struct PCPowerView: View {
             }
             .padding(.vertical, 13).padding(.horizontal, 14)
             .background(color.opacity(0.85)).cornerRadius(8)
+        }
+    }
+
+    private func authenticate(_ reason: String, onSuccess: @escaping () -> Void) {
+        let ctx = LAContext()
+        var err: NSError?
+        let policy: LAPolicy = ctx.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: &err)
+            ? .deviceOwnerAuthenticationWithBiometrics
+            : .deviceOwnerAuthentication
+        ctx.evaluatePolicy(policy, localizedReason: reason) { ok, _ in
+            if ok {
+                DispatchQueue.main.async { onSuccess() }
+            }
         }
     }
 
@@ -158,7 +199,7 @@ struct PCPowerView: View {
                 return
             }
             let msg = json["message"] as? String ?? (json["error"] as? String) ?? "done"
-            status = msg
+            status = "\(targetLabel): \(msg)"
             await probe()
         } catch {
             status = "FAILED: \(error.localizedDescription)"

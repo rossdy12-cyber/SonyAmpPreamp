@@ -79,7 +79,7 @@ targets:
       properties:
         CFBundleDisplayName: "Stark Store"
         CFBundleShortVersionString: "2.1.0"
-        CFBundleVersion: "10"
+        CFBundleVersion: "13"
         NSExtension:
           NSExtensionPointIdentifier: com.apple.widgetkit-extension
         NSAppTransportSecurity:

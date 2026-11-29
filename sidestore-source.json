@@ -14,6 +14,14 @@
       "iconURL": "https://navidrome.nas-server.co.uk/sidestore/AppIcon.png",
       "versions": [
         {
+          "version": "2.4.162",
+          "date": "2026-11-29",
+          "localizedDescription": "v2.4.162: StarkStoreWidget: add @main WidgetBundle entry point (extension had none \u2014 iOS never registered it in the gallery)",
+          "downloadURL": "https://github.com/rossdy12-cyber/SonyAmpPreamp/releases/download/v2.4.162/SonyAmpPreamp.ipa",
+          "size": 668202,
+          "minOSVersion": "16.0"
+        },
+        {
           "version": "2.4.161",
           "date": "2026-11-29",
           "localizedDescription": "v2.4.161: StarkStore workflow: add release-relay publish step (predates the relay \u2014 the store never saw new StarkStore builds)",

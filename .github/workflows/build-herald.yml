@@ -25,21 +25,8 @@ jobs:
             brew install xcodegen
           fi
           xcodegen generate
-          python3 -c "
-import plistlib
-d = {
-  'CFBundleDisplayName': 'Herald',
-  'CFBundleShortVersionString': '$(MARKETING_VERSION)',
-  'CFBundleVersion': '$(CURRENT_PROJECT_VERSION)',
-  'UILaunchScreen': {},
-  'NSAppTransportSecurity': {'NSAllowsArbitraryLoads': True},
-  'NSMicrophoneUsageDescription': 'Herald listens for your spoken commands to Jarvis.',
-  'NSSpeechRecognitionUsageDescription': 'Your speech is transcribed on-device and sent to your own Jarvis server.',
-}
-plistlib.dump(d, open('Herald/Info.plist','wb'))
-"
-          echo "full Info.plist written"
-          echo 'ATS exception injected into generated Info.plist'
+          python3 -c "import plistlib; d={'CFBundleDisplayName':'Herald','CFBundleShortVersionString':'$(MARKETING_VERSION)','CFBundleVersion':'$(CURRENT_PROJECT_VERSION)','UILaunchScreen':{},'NSAppTransportSecurity':{'NSAllowsArbitraryLoads': True},'NSMicrophoneUsageDescription':'Herald listens for your spoken commands to Jarvis.','NSSpeechRecognitionUsageDescription':'Your speech is transcribed on-device and sent to your own Jarvis server.'}; plistlib.dump(d, open('Herald/Info.plist','wb')); print('full Info.plist written')"
+          echo 'Info.plist handling complete'
           xcodebuild clean build \
             -project Herald.xcodeproj \
             -target Herald \

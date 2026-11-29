@@ -121,7 +121,7 @@ final class KeyboardViewController: UIInputViewController {
             switch kind {
             case .shift, .delete, .mode, .action, .returnKey:
                 button.widthAnchor.constraint(equalToConstant: title == "return" || title == "go" || title == "next" || title == "done" ? 62 : 39).isActive = true
-            case .letter, .space:
+            case .letter, .space, .suggestion:
                 break
             }
             if kind == .space {

@@ -38,11 +38,13 @@ with zipfile.ZipFile(path) as z:
     ext = plistlib.loads(z.read(ext_path + 'Info.plist'))
     assert main['CFBundleIdentifier'] == 'com.ross.crimsonkeys'
     assert ext['CFBundleIdentifier'] == 'com.ross.crimsonkeys.keyboard'
+    assert main['CFBundleShortVersionString'] == ext['CFBundleShortVersionString'] == '1.0.1'
+    assert main['CFBundleVersion'] == ext['CFBundleVersion'] == '2'
     assert ext['NSExtension']['NSExtensionPointIdentifier'] == 'com.apple.keyboard-service'
     assert ext['NSExtension']['NSExtensionAttributes']['RequestsOpenAccess'] is False
     executable = ext['CFBundleExecutable']
     assert any(name == ext_path + executable for name in z.namelist())
-    print('IPA verified: host app, embedded keyboard extension, keyboard service and no-open-access privacy setting.')
+    print('IPA verified: matching app/extension versions, embedded keyboard service and no-open-access privacy setting.')
 PY
 ) > "$LOG" 2>&1
 BUILD_STATUS=$?

@@ -50,6 +50,8 @@ jobs:
               ext = plistlib.loads(z.read(ext_path + 'Info.plist'))
               assert main['CFBundleIdentifier'] == 'com.ross.crimsonkeys'
               assert ext['CFBundleIdentifier'] == 'com.ross.crimsonkeys.keyboard'
+              assert main['CFBundleShortVersionString'] == ext['CFBundleShortVersionString'] == '1.0.1'
+              assert main['CFBundleVersion'] == ext['CFBundleVersion'] == '2'
               attrs = ext['NSExtension']['NSExtensionAttributes']
               assert ext['NSExtension']['NSExtensionPointIdentifier'] == 'com.apple.keyboard-service'
               assert attrs['RequestsOpenAccess'] is False

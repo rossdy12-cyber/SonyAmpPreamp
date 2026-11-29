@@ -22,6 +22,8 @@ targets:
     type: application
     platform: iOS
     deploymentTarget: "16.0"
+    dependencies:
+      - target: StarkStoreWidget
     sources:
       - path: StarkStore
         excludes:
@@ -32,8 +34,8 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: app.starkstore.client
         PRODUCT_NAME: StarkStore
         INFOPLIST_KEY_CFBundleDisplayName: "Stark Store"
-        MARKETING_VERSION: "2.0.5"
-        CURRENT_PROJECT_VERSION: "7"
+        MARKETING_VERSION: "2.1.0"
+        CURRENT_PROJECT_VERSION: "11"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
         GENERATE_INFOPLIST_FILE: YES
@@ -55,3 +57,30 @@ targets:
         BGTaskSchedulerPermittedIdentifiers:
           - app.starkstore.client.refresh
         ITSAppUsesNonExemptEncryption: false
+
+  StarkStoreWidget:
+    type: app-extension
+    platform: iOS
+    deploymentTarget: "17.0"
+    sources:
+      - path: StarkStoreWidget
+    settings:
+      base:
+        PRODUCT_NAME: StarkStoreWidget
+        PRODUCT_BUNDLE_IDENTIFIER: com.ross.starkstore.widget
+        CODE_SIGN_STYLE: Manual
+        CODE_SIGN_IDENTITY: ""
+        CODE_SIGNING_REQUIRED: "NO"
+        CODE_SIGNING_ALLOWED: "NO"
+        DEVELOPMENT_TEAM: ""
+        SKIP_INSTALL: "NO"
+    info:
+      path: StarkStoreWidget/Info.plist
+      properties:
+        CFBundleDisplayName: "Stark Store"
+        CFBundleShortVersionString: "2.1.0"
+        CFBundleVersion: "10"
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
+        NSAppTransportSecurity:
+          NSAllowsArbitraryLoads: true

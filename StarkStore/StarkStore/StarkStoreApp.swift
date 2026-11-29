@@ -277,6 +277,7 @@ final class UpdateEngine: ObservableObject {
             let newCount = updates.count
             statusMessage = apps.isEmpty ? "Store returned no apps." : "Store synced — \(apps.count) apps, \(newCount) update(s) available"
             StarkStoreAppDelegate.registerPushIfNeeded()
+            publishInstalledState()
             if autoNotify && newCount > 0 {
                 await postUpdateNotification(updates: updates)
             }
@@ -290,6 +291,43 @@ final class UpdateEngine: ObservableObject {
     func install(_ app: StoreApp) {
         guard let key = key, let url = StoreClient.shared.otaURL(key: key, bundleId: app.bundleIdentifier) else { return }
         recordInstall(app: app)
+        publishInstalledState()
+        UIApplication.shared.open(url)
+    }
+
+    // Publishes the installed-version map to the receiver so home-screen
+    // widgets can show which of your apps have updates waiting.
+    func publishInstalledState() {
+        guard let key = key else { return }
+        let d = UserDefaults.standard
+        let prefix = "starkstore.installed."
+        var installed: [String: String] = [:]
+        for (k, v) in d.dictionaryRepresentation() {
+            guard let sk = k as? String, sk.hasPrefix(prefix), let sv = v as? String else { continue }
+            installed[String(sk.dropFirst(prefix.count))] = sv
+        }
+        guard !installed.isEmpty, let url = URL(string: StoreClient.base + "/sidestore-api/store-installed") else { return }
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        req.timeoutInterval = 15
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.setValue("StarkStore/2.1 (iPhone)", forHTTPHeaderField: "User-Agent")
+        let body: [String: Any] = ["key": key, "installed": installed]
+        req.httpBody = try? JSONSerialization.data(withJSONObject: body)
+        URLSession.shared.dataTask(with: req).resume()
+    }
+
+    func installFromDeepLink(_ bid: String) {
+        let target = bid.trimmingCharacters(in: .whitespaces)
+        guard !target.isEmpty else { return }
+        if let app = apps.first(where: { $0.bundleIdentifier.lowercased() == target.lowercased() }) {
+            install(app)
+            return
+        }
+        // Not in the synced catalog (e.g. cold start): trigger the OTA install directly.
+        guard let key = key, let url = StoreClient.shared.otaURL(key: key, bundleId: target) else { return }
+        UserDefaults.standard.set("?", forKey: "starkstore.installed.\(target)")
+        publishInstalledState()
         UIApplication.shared.open(url)
     }
 
@@ -397,6 +435,14 @@ struct StarkStoreApp: App {
             RootView()
                 .environmentObject(engine)
                 .preferredColorScheme(.dark)
+                .onOpenURL { url in
+                    // starkstore://install/<bundleId> — widget tap → straight to install
+                    guard url.scheme?.lowercased() == "starkstore",
+                          url.host?.lowercased() == "install" else { return }
+                    let bid = url.path.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+                    guard !bid.isEmpty else { return }
+                    engine.installFromDeepLink(bid)
+                }
         }
         .onChange(of: scenePhase) { phase in
             if phase == .background {

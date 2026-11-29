@@ -25,15 +25,20 @@ jobs:
             brew install xcodegen
           fi
           xcodegen generate
-          PLIST=$(find Herald -name 'Info.plist' -not -path '*build*' | head -1)
-          if [ -z "$PLIST" ]; then
-            PLIST="Herald/Info.plist"
-            python3 -c "import plistlib; d={'CFBundleDisplayName':'Herald','UILaunchScreen':{},'NSAppTransportSecurity':{'NSAllowsArbitraryLoads': True}}; plistlib.dump(d, open('Herald/Info.plist','wb'))"
-            echo "created missing Info.plist at $PLIST"
-          else
-            python3 -c "import plistlib,sys; f=sys.argv[1]; d=plistlib.load(open(f,'rb')); d['NSAppTransportSecurity']={'NSAllowsArbitraryLoads': True}; plistlib.dump(d, open(f,'wb'))" "$PLIST"
-            echo "ATS injected into $PLIST"
-          fi
+          python3 -c "
+import plistlib
+d = {
+  'CFBundleDisplayName': 'Herald',
+  'CFBundleShortVersionString': '$(MARKETING_VERSION)',
+  'CFBundleVersion': '$(CURRENT_PROJECT_VERSION)',
+  'UILaunchScreen': {},
+  'NSAppTransportSecurity': {'NSAllowsArbitraryLoads': True},
+  'NSMicrophoneUsageDescription': 'Herald listens for your spoken commands to Jarvis.',
+  'NSSpeechRecognitionUsageDescription': 'Your speech is transcribed on-device and sent to your own Jarvis server.',
+}
+plistlib.dump(d, open('Herald/Info.plist','wb'))
+"
+          echo "full Info.plist written"
           echo 'ATS exception injected into generated Info.plist'
           xcodebuild clean build \
             -project Herald.xcodeproj \

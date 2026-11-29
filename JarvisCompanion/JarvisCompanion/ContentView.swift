@@ -263,6 +263,11 @@ struct ContentView: View {
             .tabItem {
                 Label("RGB", systemImage: "lightbulb.max.fill")
             }
+
+        PCPowerView()
+            .tabItem {
+                Label("PC", systemImage: "desktopcomputer.and.arrow.down")
+            }
         }
         .accentColor(crimson)
     }

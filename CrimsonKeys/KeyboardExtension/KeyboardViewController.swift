@@ -18,14 +18,10 @@ final class KeyboardViewController: UIInputViewController {
 
     override func viewDidLoad() {
         super.viewDidLoad()
+        preferredContentSize = CGSize(width: 0, height: 264)
         view.backgroundColor = KeyboardPalette.background
         view.tintColor = KeyboardPalette.accent
         setupKeyboard()
-    }
-
-    override func viewWillLayoutSubviews() {
-        super.viewWillLayoutSubviews()
-        preferredContentSize = CGSize(width: 0, height: 264)
     }
 
     private func setupKeyboard() {
@@ -47,7 +43,7 @@ final class KeyboardViewController: UIInputViewController {
     private func rebuildKeys() {
         stack.arrangedSubviews.forEach { stack.removeArrangedSubview($0); $0.removeFromSuperview() }
         keyButtons.removeAll()
-        addRow(["✦", "The night is yours", "⌄"], kinds: [.action, .suggestion, .action], height: 36)
+        addRow(["✦", "The night is yours", "⌄"], kinds: [.action, .suggestion, .action], height: 40)
 
         if isNumbers {
             addLetterRow(Array("1234567890").map(String.init))
@@ -79,16 +75,17 @@ final class KeyboardViewController: UIInputViewController {
         row.alignment = .fill
         row.distribution = .fill
         row.spacing = 5
+        var deferredConstraints: [NSLayoutConstraint] = []
         if inset > 0 {
             let left = UIView(); left.translatesAutoresizingMaskIntoConstraints = false
-            left.widthAnchor.constraint(equalToConstant: inset).isActive = true
+            deferredConstraints.append(left.widthAnchor.constraint(equalToConstant: inset))
             row.addArrangedSubview(left)
         }
         var firstKey: UIButton?
         for key in keys {
             let button = makeButton(isUppercase ? key : key.lowercased(), kind: .letter)
             if let firstKey {
-                button.widthAnchor.constraint(equalTo: firstKey.widthAnchor).isActive = true
+                deferredConstraints.append(button.widthAnchor.constraint(equalTo: firstKey.widthAnchor))
             } else {
                 firstKey = button
             }
@@ -96,10 +93,11 @@ final class KeyboardViewController: UIInputViewController {
         }
         if inset > 0 {
             let right = UIView(); right.translatesAutoresizingMaskIntoConstraints = false
-            right.widthAnchor.constraint(equalToConstant: inset).isActive = true
+            deferredConstraints.append(right.widthAnchor.constraint(equalToConstant: inset))
             row.addArrangedSubview(right)
         }
         stack.addArrangedSubview(row)
+        NSLayoutConstraint.activate(deferredConstraints)
     }
 
     private func addSpecialRow(_ keys: [(String, KeyKind)]) {
@@ -109,18 +107,19 @@ final class KeyboardViewController: UIInputViewController {
         row.distribution = .fill
         row.spacing = 5
         var firstLetterKey: UIButton?
+        var deferredConstraints: [NSLayoutConstraint] = []
         for (title, kind) in keys {
             let button = makeButton(title, kind: kind)
             if kind == .letter {
                 if let firstLetterKey {
-                    button.widthAnchor.constraint(equalTo: firstLetterKey.widthAnchor).isActive = true
+                    deferredConstraints.append(button.widthAnchor.constraint(equalTo: firstLetterKey.widthAnchor))
                 } else {
                     firstLetterKey = button
                 }
             }
             switch kind {
             case .shift, .delete, .mode, .action, .returnKey:
-                button.widthAnchor.constraint(equalToConstant: title == "return" || title == "go" || title == "next" || title == "done" ? 62 : 39).isActive = true
+                deferredConstraints.append(button.widthAnchor.constraint(equalToConstant: title == "return" || title == "go" || title == "next" || title == "done" ? 62 : 39))
             case .letter, .space, .suggestion:
                 break
             }
@@ -132,6 +131,7 @@ final class KeyboardViewController: UIInputViewController {
             row.addArrangedSubview(button)
         }
         stack.addArrangedSubview(row)
+        NSLayoutConstraint.activate(deferredConstraints)
     }
 
     private enum KeyKind: String { case letter, shift, delete, mode, action, space, returnKey, suggestion }

@@ -50,14 +50,16 @@ jobs:
               ext = plistlib.loads(z.read(ext_path + 'Info.plist'))
               assert main['CFBundleIdentifier'] == 'com.ross.crimsonkeys'
               assert ext['CFBundleIdentifier'] == 'com.ross.crimsonkeys.keyboard'
-              assert main['CFBundleShortVersionString'] == ext['CFBundleShortVersionString'] == '1.0.1'
-              assert main['CFBundleVersion'] == ext['CFBundleVersion'] == '2'
+              assert main['CFBundleShortVersionString'] == ext['CFBundleShortVersionString'] == '1.0.3'
+              assert main['CFBundleVersion'] == ext['CFBundleVersion'] == '4'
               attrs = ext['NSExtension']['NSExtensionAttributes']
               assert ext['NSExtension']['NSExtensionPointIdentifier'] == 'com.apple.keyboard-service'
               assert attrs['RequestsOpenAccess'] is False
               executable = ext['CFBundleExecutable']
               assert ext_path + executable in z.namelist()
-              print('Verified: Crimson Keys app, embedded keyboard service, extension executable, no Full Access request.')
+              keyboard_controller = z.read(ext_path + executable)
+              assert len(keyboard_controller) > 12000
+              print('Verified: Crimson Keys app, matching versions, embedded keyboard service and compiled extension controller.')
           PY
 
       - uses: actions/upload-artifact@v4
@@ -71,7 +73,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          ASSET='Crimson_Keys__com.ross.crimsonkeys__1.0.1.ipa'
+          ASSET='Crimson_Keys__com.ross.crimsonkeys__1.0.3.ipa'
           cp CrimsonKeys/out/CrimsonKeys-unsigned.ipa "$ASSET"
           gh release view store-upload --repo rossdy12-cyber/SonyAmpPreamp >/dev/null 2>&1 || \
             gh release create store-upload --repo rossdy12-cyber/SonyAmpPreamp --title 'Stark Store upload relay' --notes 'Unsigned IPAs for the NAS relay to sign and publish'

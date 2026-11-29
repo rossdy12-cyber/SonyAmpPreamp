@@ -613,17 +613,30 @@ workflows:
       - name: Build unsigned Wraith IPA on M2 and publish through TrueNAS
         script: |
           bash Wraith/build-and-publish.sh
-  youtubeplustv-unsigned-ipa:
-    name: YouTubePlusTV iOS Unsigned IPA
+  crimsonkeys-unsigned-ipa:
+    name: Crimson Keys iPhone Keyboard IPA
     instance_type: mac_mini_m2
     max_build_duration: 30
     environment:
       groups:
         - sidestore
       xcode: latest
-    # No 'triggering' here on purpose: pushes are built by the build-changed-apps workflow at the top
-    # (it builds only the changed folders). This one is for starting a single app by hand in Codemagic.
+    # Manual build only. Publishing is handled by the dedicated GitHub workflow and Store relay.
     scripts:
-      - name: Build unsigned YouTubePlusTV IPA on M2 and publish through TrueNAS
+      - name: Build and verify Crimson Keys app plus keyboard extension
         script: |
-          bash YouTubePlusTV/build-and-publish.sh
+          cd CrimsonKeys
+          xcodegen generate
+          xcodebuild clean build \
+            -project CrimsonKeys.xcodeproj \
+            -target CrimsonKeys \
+            -configuration Release \
+            -sdk iphoneos \
+            SYMROOT="$PWD/build" \
+            CODE_SIGN_IDENTITY="" \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGNING_ALLOWED=NO
+          test -d build/Release-iphoneos/CrimsonKeys.app/PlugIns/CrimsonKeysKeyboard.appex
+          mkdir -p out/Payload
+          cp -R build/Release-iphoneos/CrimsonKeys.app out/Payload/
+          cd out && zip -qry CrimsonKeys-unsigned.ipa Payload

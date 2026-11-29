@@ -26,8 +26,8 @@ final class RGBRemoteManager: ObservableObject {
         let vendor: String
         let type: String
         let ledCount: Int
-        let zones: [Zone]
-        struct Zone: Identifiable {
+        let zones: [ZoneInfo]
+        struct ZoneInfo: Identifiable {
             var id: String { "\(name)-\(leds)" }
             let name: String
             let leds: Int
@@ -69,7 +69,7 @@ final class RGBRemoteManager: ObservableObject {
                 guard let idx = d["index"] as? Int else { return nil }
                 let zones = (d["zones"] as? [[String: Any]] ?? []).compactMap { z -> Zone? in
                     guard let zn = z["name"] as? String else { return nil }
-                    return Zone(name: zn, leds: z["leds"] as? Int ?? 0, min: z["min"] as? Int ?? 0, max: z["max"] as? Int ?? 0)
+                    return RGBDevice.ZoneInfo(name: zn, leds: z["leds"] as? Int ?? 0, min: z["min"] as? Int ?? 0, max: z["max"] as? Int ?? 0)
                 }
                 return RGBDevice(index: idx, name: d["name"] as? String ?? "Device", vendor: d["vendor"] as? String ?? "", type: d["type"] as? String ?? "", ledCount: d["ledCount"] as? Int ?? 0, zones: zones)
             }

@@ -26,7 +26,7 @@ jobs:
           fi
           xcodegen generate
           if [ ! -f StarkStoreWidget/Info.plist ]; then
-            python3 -c "import plistlib; d={'CFBundleDisplayName':'Stark Store','CFBundleShortVersionString':'2.1.0','CFBundleVersion':'12','NSExtension':{'NSExtensionPointIdentifier':'com.apple.widgetkit-extension'},'NSAppTransportSecurity':{'NSAllowsArbitraryLoads': True}}; plistlib.dump(d, open('StarkStoreWidget/Info.plist','wb'))"
+            python3 -c "import plistlib; d={'CFBundleDisplayName':'Stark Store','CFBundleShortVersionString':'2.1.0','CFBundleVersion':'13','NSExtension':{'NSExtensionPointIdentifier':'com.apple.widgetkit-extension'},'NSAppTransportSecurity':{'NSAllowsArbitraryLoads': True}}; plistlib.dump(d, open('StarkStoreWidget/Info.plist','wb'))"
             echo 'widget Info.plist created (xcodegen skipped it)'
           fi
           xcodebuild clean build \

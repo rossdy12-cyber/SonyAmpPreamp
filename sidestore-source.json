@@ -14,6 +14,14 @@
       "iconURL": "https://navidrome.nas-server.co.uk/sidestore/AppIcon.png",
       "versions": [
         {
+          "version": "2.4.164",
+          "date": "2026-11-29",
+          "localizedDescription": "v2.4.164: RGBRemoteView: fix Swift nested-type scoping (Zone \u2192 RGBDevice.ZoneInfo)",
+          "downloadURL": "https://github.com/rossdy12-cyber/SonyAmpPreamp/releases/download/v2.4.164/SonyAmpPreamp.ipa",
+          "size": 668203,
+          "minOSVersion": "16.0"
+        },
+        {
           "version": "2.4.163",
           "date": "2026-11-29",
           "localizedDescription": "v2.4.163: JarvisCompanion 1.4.0: RGB FORGE remote tab \u2014 colors, effects, presets, devices, CGM link from the iPhone",

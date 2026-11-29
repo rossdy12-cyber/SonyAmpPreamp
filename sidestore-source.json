@@ -14,6 +14,14 @@
       "iconURL": "https://navidrome.nas-server.co.uk/sidestore/AppIcon.png",
       "versions": [
         {
+          "version": "2.4.159",
+          "date": "2026-11-29",
+          "localizedDescription": "v2.4.159: StarkStoreWidget: missing AppIntents import",
+          "downloadURL": "https://github.com/rossdy12-cyber/SonyAmpPreamp/releases/download/v2.4.159/SonyAmpPreamp.ipa",
+          "size": 668204,
+          "minOSVersion": "16.0"
+        },
+        {
           "version": "2.4.158",
           "date": "2026-11-29",
           "localizedDescription": "v2.4.158: Stark Store v2.1.0: home-screen updates widget (StarkStoreWidget extension \u2014 IntentConfiguration with store key, fetches per-key updates from the receiver, tap = itms-services install prompt direct), app publishes installed-state map after sync/install, starkstore://install deep-link fallback",

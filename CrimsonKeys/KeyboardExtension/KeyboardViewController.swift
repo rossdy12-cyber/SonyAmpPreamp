@@ -18,7 +18,11 @@ final class KeyboardViewController: UIInputViewController {
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        preferredContentSize = CGSize(width: 0, height: 264)
+        preferredContentSize = CGSize(width: 0, height: 300)
+        let keyboardHeight = view.heightAnchor.constraint(equalToConstant: 300)
+        keyboardHeight.priority = UILayoutPriority(999)
+        keyboardHeight.identifier = "CrimsonKeys.keyboardHeight"
+        keyboardHeight.isActive = true
         view.backgroundColor = KeyboardPalette.background
         view.tintColor = KeyboardPalette.accent
         setupKeyboard()
@@ -43,7 +47,7 @@ final class KeyboardViewController: UIInputViewController {
     private func rebuildKeys() {
         stack.arrangedSubviews.forEach { stack.removeArrangedSubview($0); $0.removeFromSuperview() }
         keyButtons.removeAll()
-        addRow(["✦", "The night is yours", "⌄"], kinds: [.action, .suggestion, .action], height: 40)
+        addRow(["✦", "The night is yours", "⌄"], kinds: [.action, .suggestion, .action], height: 50)
 
         if isNumbers {
             addLetterRow(Array("1234567890").map(String.init))
@@ -166,7 +170,7 @@ final class KeyboardViewController: UIInputViewController {
         button.addTarget(self, action: #selector(keyPressed(_:)), for: .touchUpInside)
         button.accessibilityLabel = accessibilityLabel(for: title, kind: kind)
         button.accessibilityIdentifier = "key-\(kind.rawValue)"
-        button.heightAnchor.constraint(greaterThanOrEqualToConstant: kind == .suggestion ? 34 : 38).isActive = true
+        button.heightAnchor.constraint(greaterThanOrEqualToConstant: 50).isActive = true
         if kind == .letter || kind == .space || kind == .suggestion { button.setContentHuggingPriority(.defaultLow, for: .horizontal) }
         keyButtons.append(button)
         return button

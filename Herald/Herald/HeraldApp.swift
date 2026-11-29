@@ -57,8 +57,8 @@ final class HeraldSettings: ObservableObject {
 
     init() {
         let d = UserDefaults.standard
-        jarvisURL = d.string(forKey: "h_jarvis") ?? "http://100.85.127.42:8998"
-        bridgeURL = d.string(forKey: "h_bridge") ?? "http://100.85.127.42:9395"
+        jarvisURL = d.string(forKey: "h_jarvis") ?? "http://100.64.0.4:8998"
+        bridgeURL = d.string(forKey: "h_bridge") ?? "http://100.64.0.4:9395"
         bridgeSecret = d.string(forKey: "h_secret") ?? "9e56e7ce221007db22c5377054b070b795855a3a9d5a8478"
         autoListen = d.object(forKey: "h_auto") == nil ? true : d.bool(forKey: "h_auto")
         voiceReplies = d.object(forKey: "h_voice") == nil ? true : d.bool(forKey: "h_voice")

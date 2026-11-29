@@ -27,9 +27,10 @@ jobs:
           xcodegen generate
           python3 -c "import plistlib; d={'CFBundleDisplayName':'Herald','CFBundleShortVersionString':'$(MARKETING_VERSION)','CFBundleVersion':'$(CURRENT_PROJECT_VERSION)','UILaunchScreen':{},'NSAppTransportSecurity':{'NSAllowsArbitraryLoads': True},'NSMicrophoneUsageDescription':'Herald listens for your spoken commands to Jarvis.','NSSpeechRecognitionUsageDescription':'Your speech is transcribed on-device and sent to your own Jarvis server.'}; plistlib.dump(d, open('Herald/Info.plist','wb')); print('full Info.plist written')"
           echo 'Info.plist handling complete'
-          echo '=== DIAG: plist locations ==='
-          find . -name "Info.plist" -not -path "*build*" 2>/dev/null
-          grep -n "INFOPLIST_FILE" Herald/Herald.xcodeproj/project.pbxproj | head -3
+          echo '=== DIAG ==='
+          ls
+          (grep -n "INFOPLIST" Herald.xcodeproj/project.pbxproj || true) | head -4
+          (grep -n "GENERATE_INFOPLIST" Herald.xcodeproj/project.pbxproj || true) | head -3
           echo '=== END DIAG ==='
           xcodebuild clean build \
             -project Herald.xcodeproj \

@@ -1,5 +1,6 @@
 import WidgetKit
 import SwiftUI
+import AppIntents
 
 // ============================================================
 //  STARK STORE — Home-screen update herald.

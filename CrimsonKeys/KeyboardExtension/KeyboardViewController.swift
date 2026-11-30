@@ -16,6 +16,8 @@ final class KeyboardViewController: UIInputViewController {
     private var isSymbols = false
     private let stack = UIStackView()
     private var keyButtons: [UIButton] = []
+    private let spellChecker = UITextChecker()
+    private var glideGesture: KeyboardGlideGestureRecognizer?
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -53,6 +55,7 @@ final class KeyboardViewController: UIInputViewController {
             stack.topAnchor.constraint(equalTo: view.topAnchor, constant: 8),
             stack.bottomAnchor.constraint(equalTo: view.bottomAnchor, constant: 0)
         ])
+        installGlideTyping()
         rebuildKeys()
     }
 
@@ -246,20 +249,101 @@ final class KeyboardViewController: UIInputViewController {
             }
             rebuildKeys()
         case .space:
-            textDocumentProxy.insertText(" ")
+            insertWordBoundary(" ")
         case .returnKey:
-            textDocumentProxy.insertText("\n")
+            insertWordBoundary("\n")
         case .action:
             if title == "🌐" { advanceToNextInputMode() }
         case .suggestion:
             break
         case .letter:
-            textDocumentProxy.insertText(title)
-            if isUppercase && !isShiftLocked && !isNumbers {
-                isUppercase = false
-                rebuildKeys()
+            if title.first?.isLetter == true {
+                textDocumentProxy.insertText(title)
+                consumeOneShotShift()
+            } else {
+                insertWordBoundary(title)
             }
         }
+    }
+
+    private func installGlideTyping() {
+        let gesture = KeyboardGlideGestureRecognizer(target: self, action: #selector(handleGlideTyping(_:)))
+        gesture.keyAtPoint = { [weak self] point in self?.letterKey(at: point) }
+        gesture.cancelsTouchesInView = true
+        gesture.delaysTouchesBegan = false
+        gesture.delaysTouchesEnded = false
+        view.addGestureRecognizer(gesture)
+        glideGesture = gesture
+    }
+
+    private func letterKey(at point: CGPoint) -> String? {
+        for button in keyButtons where button.accessibilityIdentifier == "key-letter" {
+            let frame = button.convert(button.bounds, to: view)
+            if frame.contains(point), let title = button.title(for: .normal), title.first?.isLetter == true {
+                return title.lowercased()
+            }
+        }
+        return nil
+    }
+
+    @objc private func handleGlideTyping(_ gesture: KeyboardGlideGestureRecognizer) {
+        guard gesture.state == .ended,
+              let path = gesture.completedWord,
+              path.count >= 2 else { return }
+        let rawWord = path.lowercased()
+        let corrected = correction(for: rawWord) ?? rawWord
+        let output: String
+        if isUppercase {
+            output = corrected.prefix(1).uppercased() + String(corrected.dropFirst())
+        } else {
+            output = corrected
+        }
+        textDocumentProxy.insertText(output)
+        consumeOneShotShift()
+    }
+
+    private func insertWordBoundary(_ boundary: String) {
+        if let word = currentWordBeforeCursor(), let corrected = correction(for: word) {
+            for _ in word { textDocumentProxy.deleteBackward() }
+            textDocumentProxy.insertText(corrected)
+        }
+        textDocumentProxy.insertText(boundary)
+    }
+
+    private func currentWordBeforeCursor() -> String? {
+        let type = textDocumentProxy.keyboardType
+        guard type == .default || type == .asciiCapable,
+              let context = textDocumentProxy.documentContextBeforeInput else { return nil }
+        guard let token = context.split(whereSeparator: { character in
+            !(character.isLetter || character == "'" || character == "’")
+        }).last else { return nil }
+        let word = String(token).trimmingCharacters(in: CharacterSet(charactersIn: "'’"))
+        guard word.count >= 3, word.contains(where: \.isLetter), word != word.uppercased() else { return nil }
+        return word
+    }
+
+    private func correction(for word: String) -> String? {
+        let range = NSRange(location: 0, length: (word as NSString).length)
+        let misspelling = spellChecker.rangeOfMisspelledWord(
+            in: word,
+            range: range,
+            startingAt: 0,
+            wrap: false,
+            language: "en_US"
+        )
+        guard misspelling.location == 0, misspelling.length == range.length else { return nil }
+        guard let guess = spellChecker.guesses(forWordRange: range, in: word, language: "en_US")?.first,
+              guess.caseInsensitiveCompare(word) != .orderedSame else { return nil }
+        if word.first?.isUppercase == true {
+            return guess.prefix(1).uppercased() + String(guess.dropFirst())
+        }
+        return guess
+    }
+
+    private func consumeOneShotShift() {
+        guard isUppercase && !isShiftLocked && !isNumbers else { return }
+        isUppercase = false
+        rebuildKeys()
     }
 
     private func currentReturnTitle() -> String {
@@ -271,5 +355,70 @@ final class KeyboardViewController: UIInputViewController {
         case .send: return "send"
         default: return "return"
         }
+    }
+}
+
+private final class KeyboardGlideGestureRecognizer: UIGestureRecognizer {
+    var keyAtPoint: ((CGPoint) -> String?)?
+    private(set) var completedWord: String?
+    private var startPoint: CGPoint = .zero
+    private var lastKey: String?
+    private var path: [String] = []
+    private let recognitionDistance: CGFloat = 12
+
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
+        guard let touch = touches.first,
+              let key = keyAtPoint?(touch.location(in: view)) else {
+            state = .failed
+            return
+        }
+        startPoint = touch.location(in: view)
+        lastKey = key
+        path = [key]
+        completedWord = nil
+    }
+
+    override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) {
+        guard let touch = touches.first else { return }
+        let point = touch.location(in: view)
+        if state == .possible {
+            let dx = point.x - startPoint.x
+            let dy = point.y - startPoint.y
+            guard hypot(dx, dy) >= recognitionDistance else { return }
+            guard let key = keyAtPoint?(point) else { return }
+            state = .began
+            append(key)
+            return
+        }
+        guard let key = keyAtPoint?(point) else { return }
+        append(key)
+        state = .changed
+    }
+
+    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) {
+        guard state == .began || state == .changed else {
+            state = .failed
+            return
+        }
+        completedWord = path.joined()
+        state = .ended
+    }
+
+    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) {
+        state = state == .possible ? .failed : .cancelled
+    }
+
+    override func reset() {
+        super.reset()
+        startPoint = .zero
+        lastKey = nil
+        path.removeAll(keepingCapacity: true)
+        completedWord = nil
+    }
+
+    private func append(_ key: String) {
+        guard key != lastKey else { return }
+        path.append(key)
+        lastKey = key
     }
 }

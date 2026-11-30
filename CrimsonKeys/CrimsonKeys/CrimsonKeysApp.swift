@@ -32,7 +32,7 @@ struct CrimsonKeysHomeView: View {
     @State private var typingTest = ""
 
     private let features = [
-        CrimsonFeature(icon: "keyboard", title: "A full iPhone keyboard", subtitle: "QWERTY, shift, delete, return, numbers and symbols."),
+        CrimsonFeature(icon: "keyboard", title: "A full iPhone keyboard", subtitle: "QWERTY, glide typing, local autocorrect, shift and symbols."),
         CrimsonFeature(icon: "moon.stars.fill", title: "Vampire red & black", subtitle: "A dark velvet deck with vivid crimson accents."),
         CrimsonFeature(icon: "lock.fill", title: "Private by design", subtitle: "No network access, analytics, clipboard reading or full-access permission.")
     ]

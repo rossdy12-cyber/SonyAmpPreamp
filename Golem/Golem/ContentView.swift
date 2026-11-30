@@ -1,22 +1,36 @@
 import SwiftUI
 import AVFoundation
 
+final class VideoHostView: UIView {
+    private let displayLayer: AVSampleBufferDisplayLayer
+
+    init(displayLayer: AVSampleBufferDisplayLayer) {
+        self.displayLayer = displayLayer
+        super.init(frame: .zero)
+        backgroundColor = .black
+        self.layer.addSublayer(displayLayer)
+    }
+
+    required init?(coder: NSCoder) { fatalError("not used") }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        displayLayer.frame = bounds
+        CATransaction.commit()
+    }
+}
+
 struct PlayerView: UIViewRepresentable {
     let player: H264Player
 
-    func makeUIView(context: Context) -> UIView {
-        let v = UIView()
-        v.backgroundColor = .black
-        player.layer.frame = v.bounds
-        v.layer.addSublayer(player.layer)
-        return v
+    func makeUIView(context: Context) -> VideoHostView {
+        VideoHostView(displayLayer: player.layer)
     }
 
-    func updateUIView(_ uiView: UIView, context: Context) {
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        player.layer.frame = uiView.bounds
-        CATransaction.commit()
+    func updateUIView(_ uiView: VideoHostView, context: Context) {
+        uiView.setNeedsLayout()
     }
 }
 
@@ -108,6 +122,7 @@ struct ContentView: View {
             Circle().fill(statusColor).frame(width: 8, height: 8)
             Text("GOLEM").font(Theme.mono(13, .bold)).foregroundColor(Theme.bone)
             Text(player.state.uppercased()).font(Theme.mono(9)).foregroundColor(Theme.ash)
+            Text("F\(player.frames) L\(player.layer.status.rawValue)").font(Theme.mono(8)).foregroundColor(Theme.ash)
             Spacer()
             GolemButton(title: "STORE") { Bridge.shared.launch("com.android.vending") }
             GolemButton(title: "\u{2699}") { showSettings = true }

@@ -6,7 +6,9 @@ import Combine
 
 final class H264Player: NSObject, ObservableObject {
     @Published var state: String = "idle"
+    @Published var frames: Int = 0
     let layer = AVSampleBufferDisplayLayer()
+    private var needsFlush = false
 
     private var format: CMVideoFormatDescription?
     private var sps: Data?
@@ -100,7 +102,7 @@ final class H264Player: NSObject, ObservableObject {
         }
         if ok, let f {
             format = f
-            DispatchQueue.main.async { self.layer.flush() }
+            needsFlush = true
         }
     }
 
@@ -141,9 +143,14 @@ final class H264Player: NSObject, ObservableObject {
         }
 
         DispatchQueue.main.async {
+            if self.needsFlush {
+                self.layer.flush()
+                self.needsFlush = false
+            }
             if self.layer.status == .failed { self.layer.flush() }
             if self.state != "live" { self.state = "live" }
             self.layer.enqueue(sample)
+            self.frames += 1
         }
     }
 }

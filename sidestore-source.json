@@ -14,6 +14,14 @@
       "iconURL": "https://navidrome.nas-server.co.uk/sidestore/AppIcon.png",
       "versions": [
         {
+          "version": "2.4.174",
+          "date": "2026-11-30",
+          "localizedDescription": "v2.4.174: Golem 1.0.0: Android 16 streamed to the iPhone",
+          "downloadURL": "https://github.com/rossdy12-cyber/SonyAmpPreamp/releases/download/v2.4.174/SonyAmpPreamp.ipa",
+          "size": 668204,
+          "minOSVersion": "16.0"
+        },
+        {
           "version": "2.4.173",
           "date": "2026-11-29",
           "localizedDescription": "v2.4.173: Add Crimson Keys vampire red iPhone keyboard",

@@ -1,4 +1,5 @@
 import Foundation
+import UIKit
 import AVFoundation
 import VideoToolbox
 import Combine
@@ -134,9 +135,10 @@ final class H264Player: NSObject, ObservableObject {
         guard cs == noErr, let sample else { return }
         frameIndex += 1
 
-        var att: [CFString: Any] = [kCMSampleAttachmentKey_DisplayImmediately: kCFBooleanTrue as Any]
-        if !isIDR { att[kCMSampleAttachmentKey_NotSync] = kCFBooleanTrue as Any }
-        CMSampleBufferSetAttachments(sample, attachments: att as CFDictionary, mode: .shouldPropagate)
+        CMSetAttachment(sample, key: kCMSampleAttachmentKey_DisplayImmediately, value: kCFBooleanTrue, attachmentMode: kCMAttachmentMode_ShouldPropagate)
+        if !isIDR {
+            CMSetAttachment(sample, key: kCMSampleAttachmentKey_NotSync, value: kCFBooleanTrue, attachmentMode: kCMAttachmentMode_ShouldPropagate)
+        }
 
         DispatchQueue.main.async {
             if self.layer.status == .failed { self.layer.flush() }

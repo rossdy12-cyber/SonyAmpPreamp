@@ -483,7 +483,12 @@ final class GlucoStore: NSObject, ObservableObject {
         dexcomPassword = d.string(forKey: Self.dexcomPassKey) ?? ""
         dexcomRegion = DexcomRegion(rawValue: d.string(forKey: Self.dexcomRegionKey) ?? "") ?? .ous
 
-        nightscoutURL = d.string(forKey: Self.nightscoutURLKey) ?? "http://100.85.127.42:1337"
+        let rawSavedNS = d.string(forKey: Self.nightscoutURLKey) ?? "http://100.64.0.4:1337"
+        let migratedNS = rawSavedNS.replacingOccurrences(of: "100.85.127.42", with: "100.64.0.4")
+        if migratedNS != rawSavedNS {
+            d.set(migratedNS, forKey: Self.nightscoutURLKey)
+        }
+        nightscoutURL = migratedNS
         nightscoutToken = d.string(forKey: Self.nightscoutTokenKey) ?? ""
 
         tandemEmail = d.string(forKey: Self.tandemEmailKey) ?? (d.string(forKey: Self.dexcomUserKey) ?? "")
@@ -1051,16 +1056,25 @@ final class GlucoStore: NSObject, ObservableObject {
     // MARK: - 2b. TrueNAS Tandem Source Bridge API (:1338) — Standalone G7 CGM via t:slim X2
 
     var truenasBridgeBaseURL: String {
-        var base = nightscoutURL.trimmingCharacters(in: .whitespacesAndNewlines)
-        if base.isEmpty { return "http://100.85.127.42:1338" }
+        var base = nightscoutURL
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .replacingOccurrences(of: "100.85.127.42", with: "100.64.0.4")
+        if base.isEmpty { return "http://100.64.0.4:1338" }
         if !base.lowercased().hasPrefix("http://") && !base.lowercased().hasPrefix("https://") {
             base = "http://" + base
         }
         while base.hasSuffix("/") { base.removeLast() }
+        if base.hasSuffix(":1338") {
+            return base
+        }
         if base.hasSuffix(":1337") {
             return String(base.dropLast(5)) + ":1338"
         }
-        return "http://100.85.127.42:1338"
+        if let u = URL(string: base), u.port == nil, let host = u.host, !host.isEmpty {
+            let scheme = u.scheme ?? "http"
+            return "\(scheme)://\(host):1338"
+        }
+        return "http://100.64.0.4:1338"
     }
 
     func fetchTrueNASBridgeConfig() async {
@@ -1179,7 +1193,7 @@ final class GlucoStore: NSObject, ObservableObject {
             "settingsCargo": tandemRawSettingsCargo
         ]
         do {
-            var req = URLRequest(url: url, timeoutInterval: 25)
+            var req = URLRequest(url: url, timeoutInterval: 40)
             req.httpMethod = "POST"
             req.setValue("application/json", forHTTPHeaderField: "Content-Type")
             req.httpBody = try JSONSerialization.data(withJSONObject: payload)
@@ -1193,7 +1207,19 @@ final class GlucoStore: NSObject, ObservableObject {
                 if let evs = json["events"] as? [[String: Any]] {
                     mergeBridgeDecodedPumpEvents(evs)
                 }
-                tandemHistorySyncStatus = "Synced \(stored) t:slim X2 BLE HistoryLogs (Seq #\(tandemLastSeqNum)) · \(newDecoded) decoded · \(nsWritten) pushed to Nightscout"
+                if let tsUp = json["tandemSourceUpload"] as? [String: Any],
+                   let upSeq = tsUp["lastUploadedEventIndex"] as? Int, upSeq > 0 {
+                    tandemSourceLastUploadedSeq = UInt32(upSeq)
+                    let didUp = (tsUp["uploaded"] as? Bool) ?? false
+                    let upEvs = (tsUp["uploadedEvents"] as? Int) ?? 0
+                    if didUp {
+                        tandemHistorySyncStatus = "Uploaded \(upEvs) BLE HistoryLogs → Tandem Source EU (Seq #\(upSeq)) · \(nsWritten) to Nightscout"
+                    } else {
+                        tandemHistorySyncStatus = "Synced \(stored) BLE HistoryLogs (Seq #\(upSeq)) · \(newDecoded) decoded · \(nsWritten) to Nightscout"
+                    }
+                } else {
+                    tandemHistorySyncStatus = "Synced \(stored) t:slim X2 BLE HistoryLogs (Seq #\(tandemLastSeqNum)) · \(newDecoded) decoded · \(nsWritten) pushed to Nightscout"
+                }
             }
         } catch {
             // Restore if network failed

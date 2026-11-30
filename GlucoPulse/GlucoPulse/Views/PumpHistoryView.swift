@@ -157,6 +157,41 @@ struct PumpHistoryView: View {
             .padding(10)
             .background(GlucoTheme.cardElevated.opacity(0.65), in: RoundedRectangle(cornerRadius: 12))
 
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: 8) {
+                    Image(systemName: "icloud.and.arrow.up.fill")
+                        .foregroundStyle(GlucoTheme.controlIQPurple)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text("Wireless t:slim X2 HistoryLog → TrueNAS & Tandem Source")
+                            .font(.system(size: 11, weight: .bold))
+                            .foregroundStyle(GlucoTheme.textPrimary)
+                        Text(store.tandemHistorySyncStatus)
+                            .font(.system(size: 10, weight: .medium))
+                            .foregroundStyle(GlucoTheme.textSecondary)
+                    }
+                    Spacer()
+                    Button {
+                        store.syncTandemHistoryLogsNow()
+                    } label: {
+                        HStack(spacing: 4) {
+                            if store.isSyncingTandemHistory {
+                                ProgressView()
+                                    .scaleEffect(0.7)
+                                    .tint(.black)
+                            }
+                            Text(store.isSyncingTandemHistory ? "Syncing…" : "Sync Logs")
+                                .font(.system(size: 11, weight: .bold))
+                        }
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 6)
+                        .background(GlucoTheme.controlIQPurple, in: Capsule())
+                        .foregroundStyle(.black)
+                    }
+                }
+            }
+            .padding(10)
+            .background(GlucoTheme.cardElevated.opacity(0.65), in: RoundedRectangle(cornerRadius: 12))
+
             HStack {
                 if store.bleScanning {
                     let mins = store.bleScanElapsedSeconds / 60

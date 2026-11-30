@@ -483,8 +483,13 @@ final class GlucoStore: NSObject, ObservableObject {
         dexcomPassword = d.string(forKey: Self.dexcomPassKey) ?? ""
         dexcomRegion = DexcomRegion(rawValue: d.string(forKey: Self.dexcomRegionKey) ?? "") ?? .ous
 
-        let rawSavedNS = d.string(forKey: Self.nightscoutURLKey) ?? "http://100.64.0.4:1337"
-        let migratedNS = rawSavedNS.replacingOccurrences(of: "100.85.127.42", with: "100.64.0.4")
+        let rawSavedNS = d.string(forKey: Self.nightscoutURLKey) ?? "https://glucopulse.nas-server.co.uk"
+        let migratedNS: String
+        if rawSavedNS.contains("100.85.127.42") || rawSavedNS.contains("100.64.0.4") || rawSavedNS.contains("glucopulse.nas-server.co.uk") || rawSavedNS.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            migratedNS = "https://glucopulse.nas-server.co.uk"
+        } else {
+            migratedNS = rawSavedNS
+        }
         if migratedNS != rawSavedNS {
             d.set(migratedNS, forKey: Self.nightscoutURLKey)
         }
@@ -1056,10 +1061,10 @@ final class GlucoStore: NSObject, ObservableObject {
     // MARK: - 2b. TrueNAS Tandem Source Bridge API (:1338) — Standalone G7 CGM via t:slim X2
 
     var truenasBridgeBaseURL: String {
-        var base = nightscoutURL
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-            .replacingOccurrences(of: "100.85.127.42", with: "100.64.0.4")
-        if base.isEmpty { return "http://100.64.0.4:1338" }
+        var base = nightscoutURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        if base.isEmpty || base.contains("100.85.127.42") || base.contains("100.64.0.4") || base.contains("glucopulse.nas-server.co.uk") {
+            return "https://glucopulse.nas-server.co.uk"
+        }
         if !base.lowercased().hasPrefix("http://") && !base.lowercased().hasPrefix("https://") {
             base = "http://" + base
         }
@@ -1070,11 +1075,7 @@ final class GlucoStore: NSObject, ObservableObject {
         if base.hasSuffix(":1337") {
             return String(base.dropLast(5)) + ":1338"
         }
-        if let u = URL(string: base), u.port == nil, let host = u.host, !host.isEmpty {
-            let scheme = u.scheme ?? "http"
-            return "\(scheme)://\(host):1338"
-        }
-        return "http://100.64.0.4:1338"
+        return "https://glucopulse.nas-server.co.uk"
     }
 
     func fetchTrueNASBridgeConfig() async {

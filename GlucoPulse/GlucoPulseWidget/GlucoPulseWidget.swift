@@ -19,7 +19,7 @@ struct GlucoseConfigIntent: WidgetConfigurationIntent {
     static var title: LocalizedStringResource = "GlucoPulse T1D"
     static var description = IntentDescription("Live Dexcom G7 glucose, trend, 3h/6h graph, and Tandem t:slim X2 IOB telemetry.")
 
-    @Parameter(title: "Nightscout address", default: "http://100.64.0.4:1337")
+    @Parameter(title: "Nightscout address", default: "https://glucopulse.nas-server.co.uk")
     var nightscoutURL: String
 
     @Parameter(title: "Unit", default: .mmolL)
@@ -87,21 +87,25 @@ enum NightscoutClient {
 
     static func normalizeBase(_ raw: String) -> String {
         var b = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-            .replacingOccurrences(of: "100.85.127.42", with: "100.64.0.4")
-        if b.isEmpty { b = "http://100.64.0.4:1337" }
+        if b.isEmpty || b.contains("100.85.127.42") || b.contains("100.64.0.4") || b.contains("glucopulse.nas-server.co.uk") {
+            return "https://glucopulse.nas-server.co.uk"
+        }
         if !b.contains("://") { b = "http://" + b }
         while b.hasSuffix("/") { b.removeLast() }
         return b
     }
 
     static func bridgeBase(from nsBase: String) -> String {
+        if nsBase.contains("glucopulse.nas-server.co.uk") || nsBase.contains("100.85.127.42") || nsBase.contains("100.64.0.4") {
+            return "https://glucopulse.nas-server.co.uk"
+        }
         if nsBase.hasSuffix(":1338") {
             return nsBase
         }
         if nsBase.hasSuffix(":1337") {
             return String(nsBase.dropLast(5)) + ":1338"
         }
-        return "http://100.64.0.4:1338"
+        return "https://glucopulse.nas-server.co.uk"
     }
 
     static func recent(base: String, count: Int = 72) async throws -> [Reading] {

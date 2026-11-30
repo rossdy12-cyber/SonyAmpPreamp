@@ -24,9 +24,20 @@ final class KeyboardViewController: UIInputViewController {
         keyboardHeight.priority = UILayoutPriority(999)
         keyboardHeight.identifier = "CrimsonKeys.keyboardHeight"
         keyboardHeight.isActive = true
-        view.backgroundColor = KeyboardPalette.background
+        applyKeyboardBackground()
         view.tintColor = KeyboardPalette.accent
         setupKeyboard()
+    }
+
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        applyKeyboardBackground()
+    }
+
+    private func applyKeyboardBackground() {
+        view.backgroundColor = KeyboardPalette.background
+        inputView?.backgroundColor = KeyboardPalette.background
+        view.superview?.backgroundColor = KeyboardPalette.background
     }
 
     private func setupKeyboard() {
@@ -61,7 +72,9 @@ final class KeyboardViewController: UIInputViewController {
         } else {
             addLetterRow(Array("QWERTYUIOP").map(String.init))
             addLetterRow(Array("ASDFGHJKL").map(String.init), inset: 12)
-            addSpecialRow([("⇧", .shift)] + Array("ZXCVBNM").map { (String($0), KeyKind.letter) } + [("⌫", .delete)])
+            addSpecialRow([("⇧", .shift)] + Array("ZXCVBNM").map {
+                (isUppercase ? String($0) : String($0).lowercased(), KeyKind.letter)
+            } + [("⌫", .delete)])
         }
 
         addSpecialRow([

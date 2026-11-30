@@ -100,7 +100,7 @@ struct ContentView: View {
     }
 
     private func point(_ p: CGPoint, in size: CGSize) -> (Int, Int) {
-        let videoAspect = 1080.0 / 2340.0
+        let videoAspect = 720.0 / 1560.0
         let viewAspect = size.width / max(size.height, 1)
         var rect = CGRect(origin: .zero, size: size)
         if viewAspect > videoAspect {
@@ -112,9 +112,9 @@ struct ContentView: View {
         }
         let nx = (p.x - rect.minX) / max(rect.width, 1)
         let ny = (p.y - rect.minY) / max(rect.height, 1)
-        let x = Int((nx * 1080).rounded())
-        let y = Int((ny * 2340).rounded())
-        return (min(max(x, 0), 1079), min(max(y, 0), 2339))
+        let x = Int((nx * 720).rounded())
+        let y = Int((ny * 1560).rounded())
+        return (min(max(x, 0), 719), min(max(y, 0), 1559))
     }
 
     private var topBar: some View {

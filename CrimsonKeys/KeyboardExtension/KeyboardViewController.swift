@@ -343,6 +343,7 @@ final class KeyboardViewController: UIInputViewController {
         button.addTarget(self, action: #selector(keyPressed(_:)), for: .touchUpInside)
         button.accessibilityLabel = accessibilityLabel(for: title, kind: kind)
         button.accessibilityIdentifier = "key-\(kind.rawValue)"
+        if kind == .letter { installGlideTyping(on: button) }
         if kind == .delete {
             let longPress = UILongPressGestureRecognizer(target: self, action: #selector(handleDeleteLongPress(_:)))
             longPress.minimumPressDuration = 0.35
@@ -359,7 +360,7 @@ final class KeyboardViewController: UIInputViewController {
         switch kind {
         case .letter, .space: return KeyboardPalette.key
         case .returnKey: return KeyboardPalette.accessory
-        case .suggestion: return .clear
+        case .suggestion: return KeyboardPalette.background.withAlphaComponent(0.01)
         case .shift, .delete, .mode, .action, .emoji: return UIColor(red: 0.25, green: 0.008, blue: 0.045, alpha: 1)
         }
     }
@@ -464,14 +465,16 @@ final class KeyboardViewController: UIInputViewController {
         }
     }
 
-    private func installGlideTyping() {
+    private func installGlideTyping(on button: UIButton) {
         let gesture = KeyboardGlideGestureRecognizer(target: self, action: #selector(handleGlideTyping(_:)))
-        gesture.keyAtPoint = { [weak self] point in self?.letterKey(at: point) }
-        gesture.cancelsTouchesInView = true
+        gesture.keyAtPoint = { [weak self, weak button] localPoint in
+            guard let self, let button else { return nil }
+            return self.letterKey(at: button.convert(localPoint, to: self.view))
+        }
+        gesture.cancelsTouchesInView = false
         gesture.delaysTouchesBegan = false
         gesture.delaysTouchesEnded = false
-        view.addGestureRecognizer(gesture)
-        glideGesture = gesture
+        button.addGestureRecognizer(gesture)
     }
 
     private func letterKey(at point: CGPoint) -> GlideKeyHit? {

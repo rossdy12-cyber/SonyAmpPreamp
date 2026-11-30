@@ -30,13 +30,52 @@ final class GlideWordDecoder {
         entries = Self.makeEntries(wordFrequencies)
     }
 
+    private static let nextWordHints: [String: [String]] = [
+        "i": ["am", "want", "think", "can", "will", "have", "need", "like"],
+        "you": ["can", "should", "want", "know", "have", "are", "will"],
+        "we": ["can", "should", "need", "could", "have", "are"],
+        "can": ["you", "we", "i", "also"],
+        "could": ["you", "we", "i"],
+        "what": ["is", "are", "about", "do"],
+        "the": ["app", "keyboard", "best", "same", "way"],
+        "to": ["the", "type", "a", "make", "go"],
+        "want": ["to", "a", "the", "it"],
+        "need": ["to", "a", "the", "help"],
+        "hello": ["there", "world"],
+        "good": ["morning", "night", "to", "idea"],
+        "thank": ["you"],
+        "how": ["are", "do", "can", "about"]
+    ]
+
     private static func makeEntries(_ frequencies: [String: Double]) -> [Entry] {
         frequencies.compactMap { word, count in
             let normalized = word.lowercased()
             guard (2...18).contains(normalized.count),
                   normalized.unicodeScalars.allSatisfy({ (97...122).contains(Int($0.value)) }) else { return nil }
             return Entry(word: normalized, frequency: log(1 + count))
+        }.sorted { $0.frequency > $1.frequency }
+    }
+
+    func suggestions(for prefix: String, previousWord: String?, limit: Int = 3) -> [String] {
+        let normalizedPrefix = prefix.lowercased()
+        let contextual = Self.nextWordHints[previousWord?.lowercased() ?? ""] ?? []
+        var results = contextual.filter { normalizedPrefix.isEmpty || $0.hasPrefix(normalizedPrefix) }
+        for entry in entries where normalizedPrefix.isEmpty || entry.word.hasPrefix(normalizedPrefix) {
+            if !results.contains(entry.word) { results.append(entry.word) }
+            if results.count >= limit { break }
         }
+        return Array(results.prefix(limit))
+    }
+
+    func suggestions(for prefix: String, previousWord: String?, limit: Int = 3) -> [String] {
+        let prefix = prefix.lowercased()
+        let contextual = Self.nextWordHints[previousWord?.lowercased() ?? ""] ?? []
+        var result = contextual.filter { prefix.isEmpty || $0.hasPrefix(prefix) }
+        for entry in entries where prefix.isEmpty || entry.word.hasPrefix(prefix) {
+            if !result.contains(entry.word) { result.append(entry.word) }
+            if result.count >= limit { break }
+        }
+        return Array(result.prefix(limit))
     }
 
     func decode(points: [CGPoint], keyCenters: [Character: CGPoint]) -> String? {

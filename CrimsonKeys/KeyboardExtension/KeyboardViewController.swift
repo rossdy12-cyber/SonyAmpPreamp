@@ -14,11 +14,16 @@ final class KeyboardViewController: UIInputViewController {
     private var isShiftLocked = false
     private var isNumbers = false
     private var isSymbols = false
+    private var isEmojiMode = false
+    private var selectedEmojiCategory = 0
+    private var suggestions = ["the", "and", "to"]
+    private var recentEmojis = UserDefaults.standard.stringArray(forKey: "CrimsonKeys.recentEmojis") ?? KeyboardEmojiCatalog.defaultRecents
     private let stack = UIStackView()
     private var keyButtons: [UIButton] = []
     private let spellChecker = UITextChecker()
     private let glideDecoder = GlideWordDecoder()
     private var glideGesture: KeyboardGlideGestureRecognizer?
+    private var keyboardHeightConstraint: NSLayoutConstraint?
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -27,6 +32,7 @@ final class KeyboardViewController: UIInputViewController {
         keyboardHeight.priority = UILayoutPriority(999)
         keyboardHeight.identifier = "CrimsonKeys.keyboardHeight"
         keyboardHeight.isActive = true
+        keyboardHeightConstraint = keyboardHeight
         applyKeyboardBackground()
         view.tintColor = KeyboardPalette.accent
         setupKeyboard()
@@ -57,13 +63,24 @@ final class KeyboardViewController: UIInputViewController {
             stack.bottomAnchor.constraint(equalTo: view.bottomAnchor, constant: 0)
         ])
         installGlideTyping()
+        refreshSuggestions()
         rebuildKeys()
     }
 
     private func rebuildKeys() {
         stack.arrangedSubviews.forEach { stack.removeArrangedSubview($0); $0.removeFromSuperview() }
         keyButtons.removeAll()
-        addRow(["✦", "The night is yours", "⌄"], kinds: [.action, .suggestion, .action], height: 50)
+        if isEmojiMode {
+            preferredContentSize = CGSize(width: 0, height: 390)
+            keyboardHeightConstraint?.constant = 390
+            addEmojiPanel()
+            return
+        }
+        preferredContentSize = CGSize(width: 0, height: 300)
+        keyboardHeightConstraint?.constant = 300
+        let topCandidates = Array(suggestions.prefix(3))
+        let titles = (0..<3).map { $0 < topCandidates.count ? topCandidates[$0] : "" }
+        addRow(titles, kinds: [.suggestion, .suggestion, .suggestion], height: 44)
 
         if isNumbers {
             addLetterRow(Array("1234567890").map(String.init))
@@ -84,6 +101,7 @@ final class KeyboardViewController: UIInputViewController {
         addSpecialRow([
             (isNumbers ? "ABC" : "123", .mode),
             ("🌐", .action),
+            ("😊", .emoji),
             (",", .letter),
             ("space", .space),
             (".", .letter),
@@ -140,7 +158,7 @@ final class KeyboardViewController: UIInputViewController {
                 }
             }
             switch kind {
-            case .shift, .delete, .mode, .action, .returnKey:
+            case .shift, .delete, .mode, .action, .returnKey, .emoji:
                 deferredConstraints.append(button.widthAnchor.constraint(equalToConstant: title == "return" || title == "go" || title == "next" || title == "done" ? 62 : 39))
             case .letter, .space, .suggestion:
                 break
@@ -156,7 +174,106 @@ final class KeyboardViewController: UIInputViewController {
         NSLayoutConstraint.activate(deferredConstraints)
     }
 
-    private enum KeyKind: String { case letter, shift, delete, mode, action, space, returnKey, suggestion }
+    private func addEmojiPanel() {
+        addEmojiCategoryRow()
+
+        let scroll = UIScrollView()
+        scroll.translatesAutoresizingMaskIntoConstraints = false
+        scroll.showsVerticalScrollIndicator = false
+        let grid = UIStackView()
+        grid.axis = .vertical
+        grid.alignment = .fill
+        grid.distribution = .fill
+        grid.spacing = 2
+        grid.translatesAutoresizingMaskIntoConstraints = false
+        scroll.addSubview(grid)
+        NSLayoutConstraint.activate([
+            grid.leadingAnchor.constraint(equalTo: scroll.contentLayoutGuide.leadingAnchor),
+            grid.trailingAnchor.constraint(equalTo: scroll.contentLayoutGuide.trailingAnchor),
+            grid.topAnchor.constraint(equalTo: scroll.contentLayoutGuide.topAnchor),
+            grid.bottomAnchor.constraint(equalTo: scroll.contentLayoutGuide.bottomAnchor),
+            grid.widthAnchor.constraint(equalTo: scroll.frameLayoutGuide.widthAnchor)
+        ])
+
+        let emojis = selectedEmojiCategory == 0
+            ? (recentEmojis.isEmpty ? KeyboardEmojiCatalog.defaultRecents : recentEmojis)
+            : KeyboardEmojiCatalog.categories[selectedEmojiCategory].emojis
+        let columns = 8
+        for start in stride(from: 0, to: emojis.count, by: columns) {
+            let row = UIStackView()
+            row.axis = .horizontal
+            row.alignment = .fill
+            row.distribution = .fillEqually
+            row.spacing = 1
+            for offset in 0..<columns {
+                let index = start + offset
+                if index < emojis.count {
+                    row.addArrangedSubview(makeEmojiButton(emojis[index]))
+                } else {
+                    row.addArrangedSubview(UIView())
+                }
+            }
+            row.heightAnchor.constraint(equalToConstant: 43).isActive = true
+            grid.addArrangedSubview(row)
+        }
+        scroll.heightAnchor.constraint(equalToConstant: 245).isActive = true
+        stack.addArrangedSubview(scroll)
+        addSpecialRow([
+            ("ABC", .emoji),
+            ("🌐", .action),
+            ("space", .space),
+            ("⌫", .delete),
+            (currentReturnTitle(), .returnKey)
+        ])
+    }
+
+    private func addEmojiCategoryRow() {
+        let row = UIStackView()
+        row.axis = .horizontal
+        row.alignment = .fill
+        row.distribution = .fillEqually
+        row.spacing = 1
+        for (index, category) in KeyboardEmojiCatalog.categories.enumerated() {
+            let button = UIButton(type: .system)
+            button.tag = index
+            button.setTitle(category.icon, for: .normal)
+            button.titleLabel?.font = .systemFont(ofSize: 19)
+            button.setTitleColor(KeyboardPalette.text, for: .normal)
+            button.backgroundColor = index == selectedEmojiCategory ? KeyboardPalette.key : .clear
+            button.layer.cornerRadius = 6
+            button.accessibilityLabel = category.name
+            button.addTarget(self, action: #selector(emojiCategoryPressed(_:)), for: .touchUpInside)
+            row.addArrangedSubview(button)
+        }
+        row.heightAnchor.constraint(equalToConstant: 36).isActive = true
+        stack.addArrangedSubview(row)
+    }
+
+    private func makeEmojiButton(_ emoji: String) -> UIButton {
+        let button = UIButton(type: .system)
+        button.setTitle(emoji, for: .normal)
+        button.titleLabel?.font = .systemFont(ofSize: 26)
+        button.accessibilityLabel = emoji
+        button.addTarget(self, action: #selector(emojiPressed(_:)), for: .touchUpInside)
+        return button
+    }
+
+    @objc private func emojiCategoryPressed(_ sender: UIButton) {
+        selectedEmojiCategory = sender.tag
+        rebuildKeys()
+    }
+
+    @objc private func emojiPressed(_ sender: UIButton) {
+        guard let emoji = sender.title(for: .normal) else { return }
+        textDocumentProxy.insertText(emoji)
+        recentEmojis.removeAll { $0 == emoji }
+        recentEmojis.insert(emoji, at: 0)
+        recentEmojis = Array(recentEmojis.prefix(40))
+        UserDefaults.standard.set(recentEmojis, forKey: "CrimsonKeys.recentEmojis")
+        if selectedEmojiCategory == 0 { rebuildKeys() }
+    }
+
+    private enum KeyKind: String { case letter, shift, delete, mode, action, space, returnKey, suggestion, emoji }
 
     private func addRow(_ titles: [String], kinds: [KeyKind], height: CGFloat) {
         let row = UIStackView()
@@ -199,7 +316,7 @@ final class KeyboardViewController: UIInputViewController {
         case .letter, .space: return KeyboardPalette.key
         case .returnKey: return KeyboardPalette.accessory
         case .suggestion: return .clear
-        case .shift, .delete, .mode, .action: return UIColor(red: 0.25, green: 0.008, blue: 0.045, alpha: 1)
+        case .shift, .delete, .mode, .action, .emoji: return UIColor(red: 0.25, green: 0.008, blue: 0.045, alpha: 1)
         }
     }
 
@@ -207,7 +324,7 @@ final class KeyboardViewController: UIInputViewController {
         switch kind {
         case .letter, .space: return KeyboardPalette.text
         case .suggestion: return KeyboardPalette.muted
-        case .returnKey, .shift, .delete, .mode, .action: return KeyboardPalette.accent
+        case .returnKey, .shift, .delete, .mode, .action, .emoji: return KeyboardPalette.accent
         }
     }
 
@@ -219,6 +336,7 @@ final class KeyboardViewController: UIInputViewController {
         case .returnKey: return currentReturnTitle()
         case .mode: return isNumbers ? "Letters" : "Numbers and symbols"
         case .action: return title == "🌐" ? "Change keyboard" : title
+        case .emoji: return isEmojiMode ? "Return to keyboard" : "Emoji keyboard"
         case .suggestion, .letter: return title
         }
     }
@@ -238,6 +356,8 @@ final class KeyboardViewController: UIInputViewController {
             rebuildKeys()
         case .delete:
             textDocumentProxy.deleteBackward()
+            refreshSuggestions()
+            rebuildKeys()
         case .mode:
             if title == "ABC" {
                 isNumbers = false
@@ -248,15 +368,25 @@ final class KeyboardViewController: UIInputViewController {
                 isNumbers = true
                 isSymbols = false
             }
+            refreshSuggestions()
             rebuildKeys()
         case .space:
             insertWordBoundary(" ")
+            refreshSuggestions()
+            rebuildKeys()
         case .returnKey:
             insertWordBoundary("\n")
+            refreshSuggestions()
+            rebuildKeys()
         case .action:
             if title == "🌐" { advanceToNextInputMode() }
         case .suggestion:
-            break
+            if !title.isEmpty { acceptSuggestion(title) }
+        case .emoji:
+            isEmojiMode.toggle()
+            selectedEmojiCategory = 0
+            if !isEmojiMode { refreshSuggestions() }
+            rebuildKeys()
         case .letter:
             if title.first?.isLetter == true {
                 textDocumentProxy.insertText(title)
@@ -264,6 +394,8 @@ final class KeyboardViewController: UIInputViewController {
             } else {
                 insertWordBoundary(title)
             }
+            refreshSuggestions()
+            rebuildKeys()
         }
     }
 
@@ -304,6 +436,8 @@ final class KeyboardViewController: UIInputViewController {
         }
         textDocumentProxy.insertText(output)
         consumeOneShotShift()
+        refreshSuggestions()
+        rebuildKeys()
     }
 
     private func letterKeyCenters() -> [Character: CGPoint] {
@@ -314,6 +448,56 @@ final class KeyboardViewController: UIInputViewController {
             centers[letter] = CGPoint(x: frame.midX, y: frame.midY)
         }
         return centers
+    }
+
+    private func acceptSuggestion(_ suggestion: String) {
+        let prefix = currentWordPrefix()
+        if !prefix.isEmpty {
+            for _ in prefix { textDocumentProxy.deleteBackward() }
+        }
+        let output: String
+        if isShiftLocked || (!prefix.isEmpty && prefix == prefix.uppercased()) {
+            output = suggestion.uppercased()
+        } else if isUppercase || prefix.first?.isUppercase == true {
+            output = suggestion.prefix(1).uppercased() + String(suggestion.dropFirst())
+        } else {
+            output = suggestion
+        }
+        textDocumentProxy.insertText(output + " ")
+        consumeOneShotShift()
+        refreshSuggestions()
+        rebuildKeys()
+    }
+
+    private func refreshSuggestions() {
+        let keyboardType = textDocumentProxy.keyboardType
+        guard keyboardType == .default || keyboardType == .asciiCapable else {
+            suggestions = []
+            return
+        }
+        let context = textDocumentProxy.documentContextBeforeInput ?? ""
+        let prefix = currentWordPrefix(in: context)
+        let previous = previousWord(in: context, currentPrefix: prefix)
+        var next = glideDecoder.suggestions(for: prefix, previousWord: previous, limit: 3)
+        if prefix.count >= 3, let corrected = correction(for: prefix), !next.contains(corrected) {
+            next.insert(corrected, at: 0)
+        }
+        suggestions = Array(next.prefix(3))
+    }
+
+    private func currentWordPrefix() -> String {
+        currentWordPrefix(in: textDocumentProxy.documentContextBeforeInput ?? "")
+    }
+
+    private func currentWordPrefix(in context: String) -> String {
+        guard let last = context.last, last.isLetter || last == "'" || last == "’" else { return "" }
+        return String(context.reversed().prefix { $0.isLetter || $0 == "'" || $0 == "’" }.reversed())
+    }
+
+    private func previousWord(in context: String, currentPrefix: String) -> String? {
+        let words = context.split(whereSeparator: { !$0.isLetter && $0 != "'" && $0 != "’" }).map(String.init)
+        let candidates = currentPrefix.isEmpty ? words : Array(words.dropLast())
+        return candidates.last
     }
 
     private func insertWordBoundary(_ boundary: String) {

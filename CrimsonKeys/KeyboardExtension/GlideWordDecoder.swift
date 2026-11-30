@@ -57,17 +57,6 @@ final class GlideWordDecoder {
     }
 
     func suggestions(for prefix: String, previousWord: String?, limit: Int = 3) -> [String] {
-        let normalizedPrefix = prefix.lowercased()
-        let contextual = Self.nextWordHints[previousWord?.lowercased() ?? ""] ?? []
-        var results = contextual.filter { normalizedPrefix.isEmpty || $0.hasPrefix(normalizedPrefix) }
-        for entry in entries where normalizedPrefix.isEmpty || entry.word.hasPrefix(normalizedPrefix) {
-            if !results.contains(entry.word) { results.append(entry.word) }
-            if results.count >= limit { break }
-        }
-        return Array(results.prefix(limit))
-    }
-
-    func suggestions(for prefix: String, previousWord: String?, limit: Int = 3) -> [String] {
         let prefix = prefix.lowercased()
         let contextual = Self.nextWordHints[previousWord?.lowercased() ?? ""] ?? []
         var result = contextual.filter { prefix.isEmpty || $0.hasPrefix(prefix) }

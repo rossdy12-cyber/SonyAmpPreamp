@@ -20,6 +20,7 @@ final class KeyboardViewController: UIInputViewController {
     private var recentEmojis = UserDefaults.standard.stringArray(forKey: "CrimsonKeys.recentEmojis") ?? KeyboardEmojiCatalog.defaultRecents
     private let stack = UIStackView()
     private var keyButtons: [UIButton] = []
+    private var suggestionButtons: [UIButton] = []
     private let spellChecker = UITextChecker()
     private let glideDecoder = GlideWordDecoder()
     private var deleteRepeatTimer: Timer?
@@ -71,6 +72,7 @@ final class KeyboardViewController: UIInputViewController {
     private func rebuildKeys() {
         stack.arrangedSubviews.forEach { stack.removeArrangedSubview($0); $0.removeFromSuperview() }
         keyButtons.removeAll()
+        suggestionButtons.removeAll()
         if isEmojiMode {
             preferredContentSize = CGSize(width: 0, height: 410)
             keyboardHeightConstraint?.constant = 410
@@ -79,9 +81,7 @@ final class KeyboardViewController: UIInputViewController {
         }
         preferredContentSize = CGSize(width: 0, height: 300)
         keyboardHeightConstraint?.constant = 300
-        let topCandidates = Array(suggestions.prefix(3))
-        let titles = (0..<3).map { $0 < topCandidates.count ? topCandidates[$0] : "" }
-        addRow(titles, kinds: [.suggestion, .suggestion, .suggestion], height: 44)
+        addSuggestionRow()
 
         if isNumbers {
             addLetterRow(Array("1234567890").map(String.init))
@@ -108,6 +108,33 @@ final class KeyboardViewController: UIInputViewController {
             (".", .letter),
             (currentReturnTitle(), .returnKey)
         ])
+    }
+
+    private func addSuggestionRow() {
+        let row = UIStackView()
+        row.axis = .horizontal
+        row.alignment = .center
+        row.distribution = .fillEqually
+        row.spacing = 4
+        for _ in 0..<3 {
+            let button = makeButton("", kind: .suggestion)
+            button.titleLabel?.font = .systemFont(ofSize: 13, weight: .medium)
+            button.heightAnchor.constraint(equalToConstant: 44).isActive = true
+            suggestionButtons.append(button)
+            row.addArrangedSubview(button)
+        }
+        stack.addArrangedSubview(row)
+        updateSuggestionButtons()
+    }
+
+    private func updateSuggestionButtons() {
+        for index in suggestionButtons.indices {
+            let title = index < suggestions.count ? suggestions[index] : ""
+            let button = suggestionButtons[index]
+            button.setTitle(title, for: .normal)
+            button.accessibilityLabel = title.isEmpty ? "No suggestion" : "Suggestion: " + title
+            button.isEnabled = !title.isEmpty
+        }
     }
 
     private func addLetterRow(_ keys: [String], inset: CGFloat = 0) {
@@ -395,7 +422,7 @@ final class KeyboardViewController: UIInputViewController {
         case .delete:
             textDocumentProxy.deleteBackward()
             refreshSuggestions()
-            rebuildKeys()
+            updateSuggestionButtons()
         case .mode:
             if title == "ABC" {
                 isNumbers = false
@@ -411,11 +438,11 @@ final class KeyboardViewController: UIInputViewController {
         case .space:
             insertWordBoundary(" ")
             refreshSuggestions()
-            rebuildKeys()
+            updateSuggestionButtons()
         case .returnKey:
             insertWordBoundary("\n")
             refreshSuggestions()
-            rebuildKeys()
+            updateSuggestionButtons()
         case .action:
             if title == "🌐" { advanceToNextInputMode() }
         case .suggestion:
@@ -433,7 +460,7 @@ final class KeyboardViewController: UIInputViewController {
                 insertWordBoundary(title)
             }
             refreshSuggestions()
-            rebuildKeys()
+            updateSuggestionButtons()
         }
     }
 
@@ -475,7 +502,7 @@ final class KeyboardViewController: UIInputViewController {
         textDocumentProxy.insertText(output)
         consumeOneShotShift()
         refreshSuggestions()
-        rebuildKeys()
+        updateSuggestionButtons()
     }
 
     private func letterKeyCenters() -> [Character: CGPoint] {
@@ -504,7 +531,7 @@ final class KeyboardViewController: UIInputViewController {
         textDocumentProxy.insertText(output + " ")
         consumeOneShotShift()
         refreshSuggestions()
-        rebuildKeys()
+        updateSuggestionButtons()
     }
 
     private func refreshSuggestions() {
@@ -599,7 +626,7 @@ private final class KeyboardGlideGestureRecognizer: UIGestureRecognizer {
     private(set) var completedPath: [CGPoint]?
     private var startPoint: CGPoint = .zero
     private var path: [CGPoint] = []
-    private let recognitionDistance: CGFloat = 12
+    private let recognitionDistance: CGFloat = 22
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
         guard let touch = touches.first,
@@ -616,9 +643,7 @@ private final class KeyboardGlideGestureRecognizer: UIGestureRecognizer {
         guard let touch = touches.first else { return }
         let point = touch.location(in: view)
         if state == .possible {
-            let dx = point.x - startPoint.x
-            let dy = point.y - startPoint.y
-            guard hypot(dx, dy) >= recognitionDistance else { return }
+            guard GlideWordDecoder.crossesGlideThreshold(from: startPoint, to: point, threshold: recognitionDistance) else { return }
             guard keyAtPoint?(point) != nil else { return }
             state = .began
             path.append(point)

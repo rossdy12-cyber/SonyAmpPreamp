@@ -67,6 +67,10 @@ final class GlideWordDecoder {
         return Array(result.prefix(limit))
     }
 
+    static func crossesGlideThreshold(from start: CGPoint, to current: CGPoint, threshold: CGFloat = 22) -> Bool {
+        hypot(current.x - start.x, current.y - start.y) >= threshold
+    }
+
     func decode(points: [CGPoint], keyCenters: [Character: CGPoint]) -> String? {
         guard points.count >= 3, keyCenters.count >= 26 else { return nil }
         let path = simplify(points, minimumDistance: 3)

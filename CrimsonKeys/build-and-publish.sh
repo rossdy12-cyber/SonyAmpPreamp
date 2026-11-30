@@ -3,7 +3,7 @@ set -uo pipefail
 
 STORE_URL="https://navidrome.nas-server.co.uk"
 TOKEN="${SIDESTORE_UPLOAD_TOKEN:?set SIDESTORE_UPLOAD_TOKEN}"
-VERSION="1.0.9"
+VERSION="1.0.10"
 BUNDLE_ID="com.ross.crimsonkeys"
 APP_NAME="CrimsonKeys"
 
@@ -38,8 +38,8 @@ with zipfile.ZipFile(path) as z:
     ext = plistlib.loads(z.read(ext_path + 'Info.plist'))
     assert main['CFBundleIdentifier'] == 'com.ross.crimsonkeys'
     assert ext['CFBundleIdentifier'] == 'com.ross.crimsonkeys.keyboard'
-    assert main['CFBundleShortVersionString'] == ext['CFBundleShortVersionString'] == '1.0.9'
-    assert main['CFBundleVersion'] == ext['CFBundleVersion'] == '10'
+    assert main['CFBundleShortVersionString'] == ext['CFBundleShortVersionString'] == '1.0.10'
+    assert main['CFBundleVersion'] == ext['CFBundleVersion'] == '11'
     assert ext['NSExtension']['NSExtensionPointIdentifier'] == 'com.apple.keyboard-service'
     assert ext['NSExtension']['NSExtensionAttributes']['RequestsOpenAccess'] is False
     executable = ext['CFBundleExecutable']

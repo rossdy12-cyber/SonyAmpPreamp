@@ -65,8 +65,8 @@ targets:
           - "Info.plist"
           - "Resources/**"
           - "Tests/**"
-    resources:
       - path: KeyboardExtension/Resources
+        type: folder
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.ross.crimsonkeys.keyboard

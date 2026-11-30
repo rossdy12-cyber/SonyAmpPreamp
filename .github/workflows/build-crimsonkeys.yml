@@ -48,7 +48,7 @@ jobs:
           cp -R build/Release-iphoneos/CrimsonKeys.app out/Payload/
           cd out && zip -qry CrimsonKeys-unsigned.ipa Payload
           python3 - <<'PY'
-          import plistlib, zipfile
+          import json, plistlib, zipfile
           with zipfile.ZipFile('CrimsonKeys-unsigned.ipa') as z:
               app = 'Payload/CrimsonKeys.app/'
               main = plistlib.loads(z.read(app + 'Info.plist'))
@@ -65,7 +65,12 @@ jobs:
               assert ext_path + executable in z.namelist()
               keyboard_controller = z.read(ext_path + executable)
               assert len(keyboard_controller) > 12000
-              print('Verified: Crimson Keys app, matching versions, embedded keyboard service and compiled extension controller.')
+              dictionary_paths = [n for n in z.namelist() if n.endswith('/word_freq_32k.json')]
+              license_paths = [n for n in z.namelist() if n.endswith('/WORD-FREQUENCY-LICENSE.txt')]
+              assert len(dictionary_paths) == len(license_paths) == 1
+              words = json.loads(z.read(dictionary_paths[0]))
+              assert len(words) >= 32000 and 'google' in words
+              print('Verified: Crimson Keys app, matching versions, offline glide dictionary/license and keyboard extension.')
           PY
 
       - uses: actions/upload-artifact@v4

@@ -122,7 +122,7 @@ struct ContentView: View {
             Circle().fill(statusColor).frame(width: 8, height: 8)
             Text("GOLEM").font(Theme.mono(13, .bold)).foregroundColor(Theme.bone)
             Text(player.state.uppercased()).font(Theme.mono(9)).foregroundColor(Theme.ash)
-            Text("F\(player.frames) L\(player.layer.status.rawValue)").font(Theme.mono(8)).foregroundColor(Theme.ash)
+            Text("V1.0.5 F\(player.frames) L\(player.layer.status.rawValue)").font(Theme.mono(8)).foregroundColor(Theme.ash)
             Spacer()
             GolemButton(title: "STORE") { Bridge.shared.launch("com.android.vending") }
             GolemButton(title: "\u{2699}") { showSettings = true }

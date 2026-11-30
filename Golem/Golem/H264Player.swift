@@ -20,7 +20,7 @@ final class H264Player: NSObject, ObservableObject {
 
     override init() {
         super.init()
-        layer.videoGravity = .resizeAspect
+        layer.videoGravity = .resizeAspectFill
         layer.backgroundColor = UIColor.black.cgColor
     }
 

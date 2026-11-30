@@ -37,7 +37,7 @@ jobs:
       - name: Run offline glide decoder smoke tests
         working-directory: CrimsonKeys
         run: |
-          swiftc KeyboardExtension/GlideWordDecoder.swift KeyboardExtension/Tests/GlideWordDecoderSmoke.swift -o /tmp/crimsonkeys-glide-tests
+          swiftc KeyboardExtension/GlideWordDecoder.swift ../CrimsonKeysTests/GlideWordDecoderSmoke.swift -o /tmp/crimsonkeys-glide-tests
           /tmp/crimsonkeys-glide-tests
 
       - name: Package and verify host app and keyboard extension

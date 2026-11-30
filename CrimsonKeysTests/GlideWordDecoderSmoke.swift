@@ -18,7 +18,16 @@ struct GlideWordDecoderSmoke {
         let noisy = Array("ghioiuhghjklkjhre").compactMap { centers[$0] }
         precondition(decoder.decode(points: noisy, keyCenters: centers) == "google", "noisy google swipe should decode")
         precondition(decoder.decode(points: points(for: "hello", in: centers), keyCenters: centers) == "hello", "hello swipe should decode")
-        print("Glide decoder smoke tests passed: google, noisy google, hello")
+
+        let emojiURL = URL(fileURLWithPath: "KeyboardExtension/Resources/emoji_by_group.json")
+        let emojiData = try! Data(contentsOf: emojiURL)
+        let emojiGroups = try! JSONSerialization.jsonObject(with: emojiData) as! [[String: Any]]
+        let emojiCount = emojiGroups.reduce(0) { total, group in
+            total + ((group["emojis"] as? [[String: Any]])?.count ?? 0)
+        }
+        precondition(emojiGroups.first?["name"] as? String == "Smileys & Emotion", "emoji picker should open on the full Smileys category")
+        precondition(emojiGroups.count == 9 && emojiCount > 1800, "full emoji groups should be available")
+        print("Glide and emoji smoke tests passed: google, noisy google, hello, 9 categories, \(emojiCount) emoji")
     }
 
     private static func points(for word: String, in centers: [Character: CGPoint]) -> [CGPoint] {

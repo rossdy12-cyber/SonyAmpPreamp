@@ -15,13 +15,14 @@ final class KeyboardViewController: UIInputViewController {
     private var isNumbers = false
     private var isSymbols = false
     private var isEmojiMode = false
-    private var selectedEmojiCategory = 0
+    private var selectedEmojiCategory = 1
     private var suggestions = ["the", "and", "to"]
     private var recentEmojis = UserDefaults.standard.stringArray(forKey: "CrimsonKeys.recentEmojis") ?? KeyboardEmojiCatalog.defaultRecents
     private let stack = UIStackView()
     private var keyButtons: [UIButton] = []
     private let spellChecker = UITextChecker()
     private let glideDecoder = GlideWordDecoder()
+    private var deleteRepeatTimer: Timer?
     private var glideGesture: KeyboardGlideGestureRecognizer?
     private var keyboardHeightConstraint: NSLayoutConstraint?
 
@@ -71,8 +72,8 @@ final class KeyboardViewController: UIInputViewController {
         stack.arrangedSubviews.forEach { stack.removeArrangedSubview($0); $0.removeFromSuperview() }
         keyButtons.removeAll()
         if isEmojiMode {
-            preferredContentSize = CGSize(width: 0, height: 390)
-            keyboardHeightConstraint?.constant = 390
+            preferredContentSize = CGSize(width: 0, height: 410)
+            keyboardHeightConstraint?.constant = 410
             addEmojiPanel()
             return
         }
@@ -197,7 +198,7 @@ final class KeyboardViewController: UIInputViewController {
 
         let emojis = selectedEmojiCategory == 0
             ? (recentEmojis.isEmpty ? KeyboardEmojiCatalog.defaultRecents : recentEmojis)
-            : KeyboardEmojiCatalog.categories[selectedEmojiCategory].emojis
+            : KeyboardEmojiCatalog.categories[selectedEmojiCategory - 1].emojis
         let columns = 8
         for start in stride(from: 0, to: emojis.count, by: columns) {
             let row = UIStackView()
@@ -216,7 +217,7 @@ final class KeyboardViewController: UIInputViewController {
             row.heightAnchor.constraint(equalToConstant: 43).isActive = true
             grid.addArrangedSubview(row)
         }
-        scroll.heightAnchor.constraint(equalToConstant: 245).isActive = true
+        scroll.heightAnchor.constraint(equalToConstant: 290).isActive = true
         stack.addArrangedSubview(scroll)
         addSpecialRow([
             ("ABC", .emoji),
@@ -233,13 +234,23 @@ final class KeyboardViewController: UIInputViewController {
         row.alignment = .fill
         row.distribution = .fillEqually
         row.spacing = 1
+        let recentButton = UIButton(type: .system)
+        recentButton.tag = 0
+        recentButton.setTitle("🕘", for: .normal)
+        recentButton.titleLabel?.font = .systemFont(ofSize: 16)
+        recentButton.setTitleColor(KeyboardPalette.text, for: .normal)
+        recentButton.backgroundColor = selectedEmojiCategory == 0 ? KeyboardPalette.key : .clear
+        recentButton.layer.cornerRadius = 6
+        recentButton.accessibilityLabel = "Recent emoji"
+        recentButton.addTarget(self, action: #selector(emojiCategoryPressed(_:)), for: .touchUpInside)
+        row.addArrangedSubview(recentButton)
         for (index, category) in KeyboardEmojiCatalog.categories.enumerated() {
             let button = UIButton(type: .system)
-            button.tag = index
+            button.tag = index + 1
             button.setTitle(category.icon, for: .normal)
-            button.titleLabel?.font = .systemFont(ofSize: 19)
+            button.titleLabel?.font = .systemFont(ofSize: 16)
             button.setTitleColor(KeyboardPalette.text, for: .normal)
-            button.backgroundColor = index == selectedEmojiCategory ? KeyboardPalette.key : .clear
+            button.backgroundColor = index + 1 == selectedEmojiCategory ? KeyboardPalette.key : .clear
             button.layer.cornerRadius = 6
             button.accessibilityLabel = category.name
             button.addTarget(self, action: #selector(emojiCategoryPressed(_:)), for: .touchUpInside)
@@ -305,6 +316,12 @@ final class KeyboardViewController: UIInputViewController {
         button.addTarget(self, action: #selector(keyPressed(_:)), for: .touchUpInside)
         button.accessibilityLabel = accessibilityLabel(for: title, kind: kind)
         button.accessibilityIdentifier = "key-\(kind.rawValue)"
+        if kind == .delete {
+            let longPress = UILongPressGestureRecognizer(target: self, action: #selector(handleDeleteLongPress(_:)))
+            longPress.minimumPressDuration = 0.35
+            longPress.cancelsTouchesInView = true
+            button.addGestureRecognizer(longPress)
+        }
         button.heightAnchor.constraint(greaterThanOrEqualToConstant: 50).isActive = true
         if kind == .letter || kind == .space || kind == .suggestion { button.setContentHuggingPriority(.defaultLow, for: .horizontal) }
         keyButtons.append(button)
@@ -339,6 +356,27 @@ final class KeyboardViewController: UIInputViewController {
         case .emoji: return isEmojiMode ? "Return to keyboard" : "Emoji keyboard"
         case .suggestion, .letter: return title
         }
+    }
+
+    @objc private func handleDeleteLongPress(_ recognizer: UILongPressGestureRecognizer) {
+        switch recognizer.state {
+        case .began:
+            textDocumentProxy.deleteBackward()
+            let timer = Timer(timeInterval: 0.075, repeats: true) { [weak self] _ in
+                self?.textDocumentProxy.deleteBackward()
+            }
+            deleteRepeatTimer = timer
+            RunLoop.main.add(timer, forMode: .common)
+        case .ended, .cancelled, .failed:
+            deleteRepeatTimer?.invalidate()
+            deleteRepeatTimer = nil
+        default:
+            break
+        }
+    }
+
+    deinit {
+        deleteRepeatTimer?.invalidate()
     }
 
     @objc private func keyPressed(_ sender: UIButton) {
@@ -384,7 +422,7 @@ final class KeyboardViewController: UIInputViewController {
             if !title.isEmpty { acceptSuggestion(title) }
         case .emoji:
             isEmojiMode.toggle()
-            selectedEmojiCategory = 0
+            selectedEmojiCategory = 1
             if !isEmojiMode { refreshSuggestions() }
             rebuildKeys()
         case .letter:

@@ -56,8 +56,8 @@ jobs:
               ext = plistlib.loads(z.read(ext_path + 'Info.plist'))
               assert main['CFBundleIdentifier'] == 'com.ross.crimsonkeys'
               assert ext['CFBundleIdentifier'] == 'com.ross.crimsonkeys.keyboard'
-              assert main['CFBundleShortVersionString'] == ext['CFBundleShortVersionString'] == '1.0.8'
-              assert main['CFBundleVersion'] == ext['CFBundleVersion'] == '9'
+              assert main['CFBundleShortVersionString'] == ext['CFBundleShortVersionString'] == '1.0.9'
+              assert main['CFBundleVersion'] == ext['CFBundleVersion'] == '10'
               attrs = ext['NSExtension']['NSExtensionAttributes']
               assert ext['NSExtension']['NSExtensionPointIdentifier'] == 'com.apple.keyboard-service'
               assert attrs['RequestsOpenAccess'] is False
@@ -70,7 +70,11 @@ jobs:
               assert len(dictionary_paths) == len(license_paths) == 1
               words = json.loads(z.read(dictionary_paths[0]))
               assert len(words) >= 32000 and 'google' in words
-              print('Verified: Crimson Keys app, matching versions, offline glide dictionary/license and keyboard extension.')
+              emoji_catalogs = [n for n in z.namelist() if n.endswith('/emoji_by_group.json')]
+              assert len(emoji_catalogs) == 1
+              emoji_groups = json.loads(z.read(emoji_catalogs[0]))
+              assert len(emoji_groups) == 9 and sum(len(g.get('emojis', [])) for g in emoji_groups) > 1800
+              print('Verified: matching app versions, glide dictionary, full emoji catalog/license and keyboard extension.')
           PY
 
       - uses: actions/upload-artifact@v4
@@ -84,7 +88,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          ASSET='Crimson_Keys__com.ross.crimsonkeys__1.0.8.ipa'
+          ASSET='Crimson_Keys__com.ross.crimsonkeys__1.0.9.ipa'
           cp CrimsonKeys/out/CrimsonKeys-unsigned.ipa "$ASSET"
           gh release view store-upload --repo rossdy12-cyber/SonyAmpPreamp >/dev/null 2>&1 || \
             gh release create store-upload --repo rossdy12-cyber/SonyAmpPreamp --title 'Stark Store upload relay' --notes 'Unsigned IPAs for the NAS relay to sign and publish'

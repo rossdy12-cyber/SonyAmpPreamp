@@ -31,8 +31,10 @@ final class H264Player: NSObject, ObservableObject {
         sps = nil; pps = nil; format = nil; frameIndex = 0
         guard let url = GolemConfig.streamURL() else { state = "bad url"; return }
         let cfg = URLSessionConfiguration.default
-        cfg.timeoutIntervalForRequest = 30
+        cfg.timeoutIntervalForRequest = 3600
+        cfg.timeoutIntervalForResource = 86400
         cfg.requestCachePolicy = .reloadIgnoringLocalCacheData
+        cfg.waitsForConnectivity = true
         let s = URLSession(configuration: cfg, delegate: self, delegateQueue: nil)
         session = s
         var req = URLRequest(url: url)

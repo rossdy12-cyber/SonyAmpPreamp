@@ -61,6 +61,12 @@ targets:
     deploymentTarget: "16.0"
     sources:
       - path: KeyboardExtension
+        excludes:
+          - "Info.plist"
+          - "Resources/**"
+          - "Tests/**"
+    resources:
+      - path: KeyboardExtension/Resources
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.ross.crimsonkeys.keyboard

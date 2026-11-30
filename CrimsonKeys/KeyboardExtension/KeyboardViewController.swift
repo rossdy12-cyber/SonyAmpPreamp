@@ -17,6 +17,7 @@ final class KeyboardViewController: UIInputViewController {
     private let stack = UIStackView()
     private var keyButtons: [UIButton] = []
     private let spellChecker = UITextChecker()
+    private let glideDecoder = GlideWordDecoder()
     private var glideGesture: KeyboardGlideGestureRecognizer?
 
     override func viewDidLoad() {
@@ -276,11 +277,11 @@ final class KeyboardViewController: UIInputViewController {
         glideGesture = gesture
     }
 
-    private func letterKey(at point: CGPoint) -> String? {
+    private func letterKey(at point: CGPoint) -> GlideKeyHit? {
         for button in keyButtons where button.accessibilityIdentifier == "key-letter" {
             let frame = button.convert(button.bounds, to: view)
             if frame.contains(point), let title = button.title(for: .normal), title.first?.isLetter == true {
-                return title.lowercased()
+                return GlideKeyHit(letter: Character(title.lowercased()), center: CGPoint(x: frame.midX, y: frame.midY))
             }
         }
         return nil
@@ -288,18 +289,31 @@ final class KeyboardViewController: UIInputViewController {
 
     @objc private func handleGlideTyping(_ gesture: KeyboardGlideGestureRecognizer) {
         guard gesture.state == .ended,
-              let path = gesture.completedWord,
-              path.count >= 2 else { return }
-        let rawWord = path.lowercased()
+              let points = gesture.completedPath,
+              points.count >= 3 else { return }
+        let centers = letterKeyCenters()
+        guard let rawWord = glideDecoder.decode(points: points, keyCenters: centers) else { return }
         let corrected = correction(for: rawWord) ?? rawWord
         let output: String
-        if isUppercase {
+        if isShiftLocked {
+            output = corrected.uppercased()
+        } else if isUppercase {
             output = corrected.prefix(1).uppercased() + String(corrected.dropFirst())
         } else {
             output = corrected
         }
         textDocumentProxy.insertText(output)
         consumeOneShotShift()
+    }
+
+    private func letterKeyCenters() -> [Character: CGPoint] {
+        var centers: [Character: CGPoint] = [:]
+        for button in keyButtons where button.accessibilityIdentifier == "key-letter" {
+            guard let title = button.title(for: .normal), let letter = title.lowercased().first else { continue }
+            let frame = button.convert(button.bounds, to: view)
+            centers[letter] = CGPoint(x: frame.midX, y: frame.midY)
+        }
+        return centers
     }
 
     private func insertWordBoundary(_ boundary: String) {
@@ -359,23 +373,21 @@ final class KeyboardViewController: UIInputViewController {
 }
 
 private final class KeyboardGlideGestureRecognizer: UIGestureRecognizer {
-    var keyAtPoint: ((CGPoint) -> String?)?
-    private(set) var completedWord: String?
+    var keyAtPoint: ((CGPoint) -> GlideKeyHit?)?
+    private(set) var completedPath: [CGPoint]?
     private var startPoint: CGPoint = .zero
-    private var lastKey: String?
-    private var path: [String] = []
+    private var path: [CGPoint] = []
     private let recognitionDistance: CGFloat = 12
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
         guard let touch = touches.first,
-              let key = keyAtPoint?(touch.location(in: view)) else {
+              let hit = keyAtPoint?(touch.location(in: view)) else {
             state = .failed
             return
         }
         startPoint = touch.location(in: view)
-        lastKey = key
-        path = [key]
-        completedWord = nil
+        path = [hit.center]
+        completedPath = nil
     }
 
     override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) {
@@ -385,13 +397,12 @@ private final class KeyboardGlideGestureRecognizer: UIGestureRecognizer {
             let dx = point.x - startPoint.x
             let dy = point.y - startPoint.y
             guard hypot(dx, dy) >= recognitionDistance else { return }
-            guard let key = keyAtPoint?(point) else { return }
+            guard keyAtPoint?(point) != nil else { return }
             state = .began
-            append(key)
-            return
+            path.append(point)
         }
-        guard let key = keyAtPoint?(point) else { return }
-        append(key)
+        guard state == .began || state == .changed else { return }
+        path.append(point)
         state = .changed
     }
 
@@ -400,7 +411,8 @@ private final class KeyboardGlideGestureRecognizer: UIGestureRecognizer {
             state = .failed
             return
         }
-        completedWord = path.joined()
+        if let touch = touches.first { path.append(touch.location(in: view)) }
+        completedPath = path
         state = .ended
     }
 
@@ -411,14 +423,7 @@ private final class KeyboardGlideGestureRecognizer: UIGestureRecognizer {
     override func reset() {
         super.reset()
         startPoint = .zero
-        lastKey = nil
         path.removeAll(keepingCapacity: true)
-        completedWord = nil
-    }
-
-    private func append(_ key: String) {
-        guard key != lastKey else { return }
-        path.append(key)
-        lastKey = key
+        completedPath = nil
     }
 }

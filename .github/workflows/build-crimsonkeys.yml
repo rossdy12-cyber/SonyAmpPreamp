@@ -34,6 +34,12 @@ jobs:
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGNING_ALLOWED=NO
 
+      - name: Run offline glide decoder smoke tests
+        working-directory: CrimsonKeys
+        run: |
+          swiftc KeyboardExtension/GlideWordDecoder.swift KeyboardExtension/Tests/GlideWordDecoderSmoke.swift -o /tmp/crimsonkeys-glide-tests
+          /tmp/crimsonkeys-glide-tests
+
       - name: Package and verify host app and keyboard extension
         working-directory: CrimsonKeys
         run: |

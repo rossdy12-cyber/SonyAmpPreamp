@@ -79,10 +79,24 @@ final class GlideWordDecoder {
         let template = letters.compactMap { keyCenters[$0] }
         guard template.count == letters.count else { return 0 }
         let sampleCount = max(16, min(32, max(path.count, template.count * 2)))
-        let lhs = resample(path, count: sampleCount).normalized()
-        let rhs = resample(template, count: sampleCount).normalized()
-        let meanDistance = zip(lhs, rhs).reduce(0.0) { $0 + distance($1.0, $1.1) } / CGFloat(sampleCount)
+        let lhs = normalize(resample(path, count: sampleCount))
+        let rhs = normalize(resample(template, count: sampleCount))
+        var distanceTotal: CGFloat = 0
+        for index in 0..<sampleCount {
+            distanceTotal += distance(lhs[index], rhs[index])
+        }
+        let meanDistance = distanceTotal / CGFloat(sampleCount)
         return exp(-Double(meanDistance) * 5.2)
+    }
+
+    private func normalize(_ points: [CGPoint]) -> [CGPoint] {
+        guard !points.isEmpty else { return [] }
+        let minX = points.map(\.x).min() ?? 0
+        let maxX = points.map(\.x).max() ?? 1
+        let minY = points.map(\.y).min() ?? 0
+        let maxY = points.map(\.y).max() ?? 1
+        let scale = max(max(maxX - minX, maxY - minY), 1)
+        return points.map { CGPoint(x: ($0.x - minX) / scale, y: ($0.y - minY) / scale) }
     }
 
     private func sequenceScore(_ word: [Character], signature: [Character]) -> Double {

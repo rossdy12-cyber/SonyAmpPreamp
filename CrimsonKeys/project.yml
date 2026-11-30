@@ -65,8 +65,10 @@ targets:
           - "Info.plist"
           - "Resources/**"
           - "Tests/**"
-      - path: KeyboardExtension/Resources
-        type: folder
+      - path: KeyboardExtension/Resources/word_freq_32k.json
+        buildPhase: resources
+      - path: KeyboardExtension/Resources/WORD-FREQUENCY-LICENSE.txt
+        buildPhase: resources
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.ross.crimsonkeys.keyboard

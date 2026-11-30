@@ -64,7 +64,6 @@ final class KeyboardViewController: UIInputViewController {
             stack.topAnchor.constraint(equalTo: view.topAnchor, constant: 8),
             stack.bottomAnchor.constraint(equalTo: view.bottomAnchor, constant: 0)
         ])
-        installGlideTyping()
         refreshSuggestions()
         rebuildKeys()
     }

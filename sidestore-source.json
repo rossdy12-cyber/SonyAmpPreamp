@@ -14,6 +14,14 @@
       "iconURL": "https://navidrome.nas-server.co.uk/sidestore/AppIcon.png",
       "versions": [
         {
+          "version": "2.4.182",
+          "date": "2026-12-01",
+          "localizedDescription": "v2.4.182: Route Warden wake through restricted ASUS WOL key",
+          "downloadURL": "https://github.com/rossdy12-cyber/SonyAmpPreamp/releases/download/v2.4.182/SonyAmpPreamp.ipa",
+          "size": 668203,
+          "minOSVersion": "16.0"
+        },
+        {
           "version": "2.4.181",
           "date": "2026-12-01",
           "localizedDescription": "v2.4.181: HarborNAS: rename background color constant to harborBackground to avoid SwiftUI View.background shadowing",

@@ -552,7 +552,7 @@ final class KeyboardViewController: UIInputViewController {
         let context = textDocumentProxy.documentContextBeforeInput ?? ""
         let prefix = currentWordPrefix(in: context)
         let previous = previousWord(in: context, currentPrefix: prefix)
-        var next = glideDecoder.suggestions(for: prefix, previousWord: previous, limit: 3)
+        let next = glideDecoder.suggestions(for: prefix, previousWord: previous, limit: 3)
         suggestions = Array(next.prefix(3))
     }
 

@@ -28,6 +28,7 @@ final class GlideWordDecoder {
         guard let url, let data = try? Data(contentsOf: url),
               let raw = try? JSONSerialization.jsonObject(with: data) as? [String: NSNumber] else {
             entries = []
+            prefixIndex = [:]
             return
         }
         let loadedEntries = Self.makeEntries(raw.mapValues(\.doubleValue))

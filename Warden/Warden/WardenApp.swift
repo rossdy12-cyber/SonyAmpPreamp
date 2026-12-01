@@ -228,7 +228,31 @@ final class WardenStore: NSObject, ObservableObject {
     }
 
     private func bridgeExec(host: String, port: Int, command: String, timeout: Int = 8) async -> (Bool, String) {
-        await httpPostJSON("http://\(host):\(port)/api/antigravity/exec", json: ["command": command, "timeout": timeout])
+        guard let url = URL(string: "http://\(host):\(port)/api/antigravity/exec") else { return (false, "Bad bridge URL") }
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.timeoutInterval = TimeInterval(timeout + 2)
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try? JSONSerialization.data(withJSONObject: ["command": command, "timeout": timeout])
+        do {
+            let (data, response) = try await URLSession.shared.data(for: request)
+            guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
+                return (false, "WOL bridge HTTP error")
+            }
+            guard let result = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+                return (false, "Invalid WOL bridge response")
+            }
+            let exitCode = result["code"] as? Int
+            let commandOK = (result["ok"] as? Bool) == true && exitCode == 0
+            let output = [result["stdout"] as? String, result["stderr"] as? String]
+                .compactMap { $0 }
+                .filter { !$0.isEmpty }
+                .joined(separator: " · ")
+            let detail = output.isEmpty ? (commandOK ? "Command completed." : "Bridge command failed (exit \(exitCode ?? -1)).") : String(output.prefix(200))
+            return (commandOK, detail)
+        } catch {
+            return (false, error.localizedDescription)
+        }
     }
 
     private func makeASUSWakeCommand(for target: PCTarget) -> String? {
@@ -796,7 +820,7 @@ struct SettingsView: View {
                         Label("Windows: /api/power/unlock?pin=...", systemImage: "desktopcomputer")
                         Label("Windows wake: /wake on port 9095", systemImage: "bolt.fill")
                         Label("Linux: loginctl unlock-session via bridge exec", systemImage: "terminal.fill")
-                        Label("WOL/Bridge: TrueNAS agent exec on port 9092", systemImage: "antenna.radiowaves.left.and.right")
+                        Label("Wake: restricted ASUS router key via TrueNAS bridge", systemImage: "antenna.radiowaves.left.and.right")
                     }
                     Section("Watch") {
                         Text("Install the Warden watch app from the iPhone Watch app after installing Warden. The watch uses the saved PC targets and can send unlock/wake/lock commands over the network.")

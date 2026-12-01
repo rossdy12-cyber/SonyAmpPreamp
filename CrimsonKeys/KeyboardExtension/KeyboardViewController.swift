@@ -24,6 +24,7 @@ final class KeyboardViewController: UIInputViewController {
     private let spellChecker = UITextChecker()
     private let glideDecoder = GlideWordDecoder()
     private var deleteRepeatTimer: Timer?
+    private var suggestionRefreshTask: Task<Void, Never>?
     private var glideGesture: KeyboardGlideGestureRecognizer?
     private var keyboardHeightConstraint: NSLayoutConstraint?
 
@@ -389,7 +390,9 @@ final class KeyboardViewController: UIInputViewController {
         switch recognizer.state {
         case .began:
             textDocumentProxy.deleteBackward()
-            let timer = Timer(timeInterval: 0.075, repeats: true) { [weak self] _ in
+            refreshSuggestions()
+            updateSuggestionButtons()
+            let timer = Timer(timeInterval: KeyboardInteractionTiming.deleteRepeatInterval, repeats: true) { [weak self] _ in
                 self?.textDocumentProxy.deleteBackward()
             }
             deleteRepeatTimer = timer
@@ -421,8 +424,7 @@ final class KeyboardViewController: UIInputViewController {
             rebuildKeys()
         case .delete:
             textDocumentProxy.deleteBackward()
-            refreshSuggestions()
-            updateSuggestionButtons()
+            scheduleSuggestionRefresh()
         case .mode:
             if title == "ABC" {
                 isNumbers = false
@@ -437,12 +439,10 @@ final class KeyboardViewController: UIInputViewController {
             rebuildKeys()
         case .space:
             insertWordBoundary(" ")
-            refreshSuggestions()
-            updateSuggestionButtons()
+            scheduleSuggestionRefresh()
         case .returnKey:
             insertWordBoundary("\n")
-            refreshSuggestions()
-            updateSuggestionButtons()
+            scheduleSuggestionRefresh()
         case .action:
             if title == "🌐" { advanceToNextInputMode() }
         case .suggestion:
@@ -459,8 +459,7 @@ final class KeyboardViewController: UIInputViewController {
             } else {
                 insertWordBoundary(title)
             }
-            refreshSuggestions()
-            updateSuggestionButtons()
+            scheduleSuggestionRefresh()
         }
     }
 
@@ -503,8 +502,7 @@ final class KeyboardViewController: UIInputViewController {
         }
         textDocumentProxy.insertText(output)
         consumeOneShotShift()
-        refreshSuggestions()
-        updateSuggestionButtons()
+        scheduleSuggestionRefresh()
     }
 
     private func letterKeyCenters() -> [Character: CGPoint] {
@@ -532,8 +530,17 @@ final class KeyboardViewController: UIInputViewController {
         }
         textDocumentProxy.insertText(output + " ")
         consumeOneShotShift()
-        refreshSuggestions()
-        updateSuggestionButtons()
+        scheduleSuggestionRefresh()
+    }
+
+    private func scheduleSuggestionRefresh() {
+        suggestionRefreshTask?.cancel()
+        suggestionRefreshTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: KeyboardInteractionTiming.suggestionRefreshDelayNanoseconds)
+            guard !Task.isCancelled, let self else { return }
+            self.refreshSuggestions()
+            self.updateSuggestionButtons()
+        }
     }
 
     private func refreshSuggestions() {
@@ -546,9 +553,6 @@ final class KeyboardViewController: UIInputViewController {
         let prefix = currentWordPrefix(in: context)
         let previous = previousWord(in: context, currentPrefix: prefix)
         var next = glideDecoder.suggestions(for: prefix, previousWord: previous, limit: 3)
-        if prefix.count >= 3, let corrected = correction(for: prefix), !next.contains(corrected) {
-            next.insert(corrected, at: 0)
-        }
         suggestions = Array(next.prefix(3))
     }
 

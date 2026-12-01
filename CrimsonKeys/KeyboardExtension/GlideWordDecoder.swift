@@ -6,8 +6,15 @@ struct GlideKeyHit {
     let center: CGPoint
 }
 
+enum KeyboardInteractionTiming {
+    static let deleteRepeatInterval: TimeInterval = 0.075
+    static let suggestionRefreshDelayNanoseconds: UInt64 = 45_000_000
+}
+
 final class GlideWordDecoder {
     private let entries: [Entry]
+    private let prefixIndex: [String: [String]]
+    private let maximumSuggestionCandidates = 96
     private let maximumCandidatesPerLength = 1_000
 
     private struct Entry {
@@ -23,11 +30,15 @@ final class GlideWordDecoder {
             entries = []
             return
         }
-        entries = Self.makeEntries(raw.mapValues(\.doubleValue))
+        let loadedEntries = Self.makeEntries(raw.mapValues(\.doubleValue))
+        entries = loadedEntries
+        prefixIndex = Self.makePrefixIndex(loadedEntries)
     }
 
     init(wordFrequencies: [String: Double]) {
-        entries = Self.makeEntries(wordFrequencies)
+        let loadedEntries = Self.makeEntries(wordFrequencies)
+        entries = loadedEntries
+        prefixIndex = Self.makePrefixIndex(loadedEntries)
     }
 
     private static let nextWordHints: [String: [String]] = [
@@ -53,16 +64,43 @@ final class GlideWordDecoder {
             guard (2...18).contains(normalized.count),
                   normalized.unicodeScalars.allSatisfy({ (97...122).contains(Int($0.value)) }) else { return nil }
             return Entry(word: normalized, frequency: log(1 + count))
-        }.sorted { $0.frequency > $1.frequency }
+        }.sorted {
+            if $0.frequency == $1.frequency { return $0.word < $1.word }
+            return $0.frequency > $1.frequency
+        }
+    }
+
+    private static func makePrefixIndex(_ entries: [Entry]) -> [String: [String]] {
+        var index: [String: [String]] = [:]
+        index.reserveCapacity(700)
+        for entry in entries {
+            let letters = Array(entry.word.prefix(2))
+            index[String(letters.prefix(1)), default: []].append(entry.word)
+            if letters.count > 1 {
+                index[String(letters), default: []].append(entry.word)
+            }
+        }
+        return index
     }
 
     func suggestions(for prefix: String, previousWord: String?, limit: Int = 3) -> [String] {
-        let prefix = prefix.lowercased()
+        guard limit > 0 else { return [] }
+        let normalized = prefix.lowercased()
         let contextual = Self.nextWordHints[previousWord?.lowercased() ?? ""] ?? []
-        var result = contextual.filter { prefix.isEmpty || $0.hasPrefix(prefix) }
-        for entry in entries where prefix.isEmpty || entry.word.hasPrefix(prefix) {
-            if !result.contains(entry.word) { result.append(entry.word) }
-            if result.count >= limit { break }
+        var result = contextual.filter { normalized.isEmpty || $0.hasPrefix(normalized) }
+        let candidates: [String]
+        if normalized.isEmpty {
+            candidates = entries.prefix(limit * 3).map(\.word)
+        } else {
+            let indexPrefix = String(normalized.prefix(min(2, normalized.count)))
+            candidates = prefixIndex[indexPrefix] ?? []
+        }
+        var inspected = 0
+        for word in candidates {
+            guard word.hasPrefix(normalized) else { continue }
+            inspected += 1
+            if !result.contains(word) { result.append(word) }
+            if result.count >= limit || inspected >= maximumSuggestionCandidates { break }
         }
         return Array(result.prefix(limit))
     }

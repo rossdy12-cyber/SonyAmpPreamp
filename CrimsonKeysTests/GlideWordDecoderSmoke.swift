@@ -18,6 +18,9 @@ struct GlideWordDecoderSmoke {
         let noisy = Array("ghioiuhghjklkjhre").compactMap { centers[$0] }
         precondition(decoder.decode(points: noisy, keyCenters: centers) == "google", "noisy google swipe should decode")
         precondition(decoder.decode(points: points(for: "hello", in: centers), keyCenters: centers) == "hello", "hello swipe should decode")
+        precondition(decoder.suggestions(for: "goo", previousWord: nil).first == "google", "prefix suggestions should rank the matching word")
+        precondition(decoder.suggestions(for: "g", previousWord: nil).first == "google", "single-letter prefix suggestions should retain frequent matches")
+        precondition(decoder.suggestions(for: "", previousWord: "thank").first == "you", "context suggestions should include likely next words")
         checkTapDoesNotStartGlide()
 
         let emojiURL = URL(fileURLWithPath: "KeyboardExtension/Resources/emoji_by_group.json")
@@ -36,6 +39,9 @@ struct GlideWordDecoderSmoke {
         let intentionalSwipe = hypot(CGFloat(80 - 22), CGFloat(25 - 25))
         precondition(!GlideWordDecoder.crossesGlideThreshold(from: .zero, to: CGPoint(x: tapDrift, y: 0)), "small tap drift must remain a tap")
         precondition(GlideWordDecoder.crossesGlideThreshold(from: .zero, to: CGPoint(x: intentionalSwipe, y: 0)), "intentional swipe should trigger glide")
+        precondition(KeyboardInteractionTiming.deleteRepeatInterval == 0.075, "backspace repeat cadence should be stable")
+        precondition(KeyboardInteractionTiming.suggestionRefreshDelayNanoseconds == 45_000_000, "suggestion refresh should stay debounced")
+        precondition(KeyboardInteractionTiming.deleteRepeatInterval == 0.075, "held backspace should repeat at the configured cadence")
     }
 
     private static func points(for word: String, in centers: [Character: CGPoint]) -> [CGPoint] {

@@ -14,6 +14,14 @@
       "iconURL": "https://navidrome.nas-server.co.uk/sidestore/AppIcon.png",
       "versions": [
         {
+          "version": "2.4.180",
+          "date": "2026-12-01",
+          "localizedDescription": "v2.4.180: Add HarborNAS iOS app v1.0.0 with AppIcon and GitHub Actions IPA build workflow",
+          "downloadURL": "https://github.com/rossdy12-cyber/SonyAmpPreamp/releases/download/v2.4.180/SonyAmpPreamp.ipa",
+          "size": 668203,
+          "minOSVersion": "16.0"
+        },
+        {
           "version": "2.4.179",
           "date": "2026-11-30",
           "localizedDescription": "v2.4.179: Golem 1.0.6: long stream timeout, keep-alive handling",

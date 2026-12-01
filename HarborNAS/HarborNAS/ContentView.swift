@@ -1,6 +1,6 @@
 import SwiftUI
 
-private let background = Color(red: 0.09, green: 0.10, blue: 0.18)
+private let harborBackground = Color(red: 0.09, green: 0.10, blue: 0.18)
 private let card = Color.white.opacity(0.08)
 private let muted = Color(red: 0.78, green: 0.74, blue: 0.83)
 private let accent = Color(red: 0.96, green: 0.66, blue: 0.78)
@@ -17,7 +17,7 @@ struct ContentView: View {
     }
     var body: some View {
         ZStack {
-            background.ignoresSafeArea()
+            harborBackground.ignoresSafeArea()
             RadialGradient(colors: [.purple.opacity(0.5), .clear], center: .topTrailing, startRadius: 0, endRadius: 480).ignoresSafeArea()
             if model.connected { dashboard } else { login }
         }

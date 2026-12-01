@@ -231,6 +231,14 @@ final class WardenStore: NSObject, ObservableObject {
         await httpPostJSON("http://\(host):\(port)/api/antigravity/exec", json: ["command": command, "timeout": timeout])
     }
 
+    private func makeASUSWakeCommand(for target: PCTarget) -> String? {
+        let octets = target.macAddress.split(whereSeparator: { $0 == ":" || $0 == "-" }).compactMap { UInt8($0, radix: 16) }
+        guard octets.count == 6 else { return nil }
+        let normalizedMAC = octets.map { String(format: "%02X", $0) }.joined(separator: ":")
+        guard normalizedMAC == "B8:FB:B3:C6:0E:7D" else { return nil }
+        return "ssh -i /mnt/.ix-apps/app_configs/deepai-agent/data/bridge/warden-asus-wol/id_ed25519 -p 26 -o BatchMode=yes -o IdentitiesOnly=yes -o ConnectTimeout=5 -o StrictHostKeyChecking=yes -o UserKnownHostsFile=/mnt/.ix-apps/app_configs/deepai-agent/data/bridge/warden-asus-wol/known_hosts admin@192.168.0.116"
+    }
+
     // MARK: - Actions
 
     func ping(_ target: PCTarget) async {
@@ -259,40 +267,14 @@ final class WardenStore: NSObject, ObservableObject {
     func wake(_ target: PCTarget) async {
         isBusy = true
         defer { isBusy = false }
-        var messages: [String] = []
 
-        // Explicit wake URL
-        if !target.wakeURL.isEmpty {
-            let (ok, body) = await httpGet(target.wakeURL, timeout: 6)
-            messages.append(ok ? "Wake URL OK" : "Wake URL: \(body)")
+        guard !target.wolBridgeHost.isEmpty,
+              let command = makeASUSWakeCommand(for: target) else {
+            record(target, action: "Wake", detail: "ASUS remote WOL is configured only for Aether-PC and requires its confirmed MAC and bridge.", ok: false)
+            return
         }
-
-        // Platform-specific bridge wake endpoints (DeskSwitch-compatible)
-        if target.platform == .windows {
-            let (ok1, _) = await httpGet("http://\(target.host):9095/wake", timeout: 4)
-            if ok1 { messages.append("9095/wake OK") }
-            let (ok2, _) = await httpGet("http://\(target.host):\(target.bridgePort)/api/power/wake", timeout: 4)
-            if ok2 { messages.append("power/wake OK") }
-        } else {
-            let (ok, _) = await bridgeExec(host: target.host, port: target.bridgePort, command: "loginctl unlock-sessions; DISPLAY=:0 xset dpms force on 2>/dev/null; kscreen-doctor --dpms on 2>/dev/null; qdbus org.freedesktop.ScreenSaver /ScreenSaver SetActive false 2>/dev/null", timeout: 6)
-            if ok { messages.append("Linux wake cmd OK") }
-        }
-
-        // WOL via bridge agent (TrueNAS always-on)
-        if !target.wolBridgeHost.isEmpty {
-            var wolCmd = "echo 'Wake requested for \(target.name) (\(target.host))'"
-            if !target.macAddress.trimmingCharacters(in: .whitespaces).isEmpty {
-                let mac = target.macAddress.trimmingCharacters(in: .whitespaces)
-                wolCmd = "python3 -c \"import socket,binascii;mac=binascii.unhexlify('\(mac.replacingOccurrences(of: ":", with: "").replacingOccurrences(of: "-", with: ""))');s=socket.socket(socket.AF_INET,socket.SOCK_DGRAM);s.setsockopt(socket.SOL_SOCKET,socket.SO_BROADCAST,1);s.sendto(b'\\xff'*6+mac*16,('<broadcast>',9));print('WOL sent')\" 2>&1 || wakeonlan \(mac) 2>&1 || etherwake \(mac) 2>&1; echo 'WOL dispatched for \(target.name)'"
-            } else {
-                wolCmd = "ping -c 1 -W 2 \(target.host) >/dev/null 2>&1 && echo '\(target.host) already awake' || echo 'No MAC set; ping dispatched from bridge to \(target.host)'"
-            }
-            let (ok, out) = await bridgeExec(host: target.wolBridgeHost, port: target.wolBridgePort, command: wolCmd, timeout: 8)
-            messages.append(ok ? "Bridge: \(out)" : "Bridge: \(out)")
-        }
-
-        let detail = messages.isEmpty ? "Wake sent." : messages.joined(separator: " · ")
-        record(target, action: "Wake", detail: detail, ok: true)
+        let (ok, output) = await bridgeExec(host: target.wolBridgeHost, port: target.wolBridgePort, command: command, timeout: 8)
+        record(target, action: "Wake", detail: ok ? "ASUS sent the Aether-PC magic packet. \(output)" : "ASUS WOL failed: \(output)", ok: ok)
     }
 
     func unlock(_ target: PCTarget) async {
@@ -736,6 +718,9 @@ struct TargetEditorView: View {
                     SecureField("Unlock Secret / PIN", text: $target.unlockSecret)
                 }
                 Section("WOL / Always-on Bridge") {
+                    Text("Home-PC Wake uses the restricted ASUS router command through the always-on bridge.")
+                        .font(.footnote)
+                        .foregroundColor(WardenTheme.muted)
                     TextField("Bridge Host (e.g. TrueNAS)", text: $target.wolBridgeHost)
                         .textInputAutocapitalization(.never).autocorrectionDisabled()
                     TextField("Bridge Port", value: $target.wolBridgePort, format: .number)

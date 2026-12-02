@@ -82,6 +82,12 @@ final class OBDEngine: NSObject, ObservableObject {
     @Published var logLines: [String] = []
     @Published var lastError: String? = nil
 
+    // MARK: UDS Workshop state
+    @Published var udsLog: [UDSLogEntry] = []
+    @Published var udsBusy = false
+    @Published var udsStatus = "Not in session"
+    @Published var udsSession = false
+
     private var central: CBCentralManager?
     private var peripheral: CBPeripheral?
     private var writeChar: CBCharacteristic?
@@ -412,6 +418,168 @@ final class OBDEngine: NSObject, ObservableObject {
 
 // MARK: - CBCentralManagerDelegate
 
+struct UDSLogEntry: Identifiable, Equatable {
+    let id = UUID()
+    let ts: String
+    let text: String
+    let isTx: Bool
+}
+
+extension OBDEngine {
+
+    // MARK: UDS Workshop (extended diagnostics over ELM327 — no security access required)
+
+    private func udsLog(_ text: String, isTx: Bool = false) {
+        DispatchQueue.main.async {
+            self.udsLog.append(UDSLogEntry(ts: DateFormatter.localizedString(from: Date(), dateStyle: .none, timeStyle: .medium), text: text, isTx: isTx))
+            if self.udsLog.count > 250 { self.udsLog.removeFirst(self.udsLog.count - 250) }
+        }
+    }
+
+    /// Switch ELM addressing for UDS talk: headers ON, TX to 7E0, filter responses from 7E8.
+    func udsAttach() {
+        stopPolling()
+        for c in ["ATH1", "ATSH7E0", "ATCRA7E8", "ATAT1"] {
+            _ = sendELM(c, timeout: 2.0)
+        }
+    }
+
+    /// Restore normal OBD polling addressing.
+    func udsDetach() {
+        for c in ["ATCRA", "ATH0"] {
+            _ = sendELM(c, timeout: 2.0)
+        }
+        startPolling()
+    }
+
+    /// Send a UDS payload (hex string, no spaces), auto-handle ISO-TP multiframe responses.
+    /// Returns reassembled response payload hex, or the negative-response code.
+    func udsSend(_ payload: String, timeout: TimeInterval = 6.0) -> String {
+        let clean = payload.uppercased().replacingOccurrences(of: " ", with: "")
+        guard !clean.isEmpty, clean.count % 2 == 0,
+              UInt8(clean.prefix(2), radix: 16) != nil else { return "ERR: BAD HEX" }
+
+        var hexOut = clean
+        var dataLen = clean.count / 2
+        var tx = clean
+        if dataLen > 7 {
+            // ISO-TP first frame: 1LLL
+            let lenHex = String(dataLen, radix: 16).uppercased()
+            let padded = String(repeating: "0", count: max(0, 3 - lenHex.count)) + lenHex
+            tx = "1" + padded + clean
+        } else {
+            tx = String(dataLen, radix: 16).uppercased() + clean
+        }
+        udsLog("TX: \(tx)", isTx: true)
+
+        let lines = sendELM(tx, timeout: timeout)
+        var frames = lines.filter { $0.uppercased().hasPrefix("7E8") || (!$0.isEmpty && $0.first?.isNumber == true) }
+        // strip source ids if present (ATH1 mode lines look like "7E8...")
+        var collected = ""
+        var seenFirst = false
+        var expectedLen = 0
+        for line in frames {
+            var b = line.uppercased().replacingOccurrences(of: " ", with: "")
+            if b.hasPrefix("7E8") { b = String(b.dropFirst(3)) }
+            guard b.count >= 2 else { continue }
+            let pci = Int(b.prefix(1), radix: 16) ?? -1
+            switch pci {
+            case 0:
+                let len = Int(b.dropFirst(1).prefix(1), radix: 16) ?? 0
+                collected += String(b.dropFirst(2).prefix(len * 2))
+                seenFirst = true
+            case 1:
+                let len = (Int(b.dropFirst(1).prefix(1), radix: 16) ?? 0) * 256 + (Int(b.dropFirst(2).prefix(2), radix: 16) ?? 0)
+                expectedLen = len
+                collected = String(b.dropFirst(4).prefix(min(len * 2, b.count - 4)))
+                seenFirst = true
+                // flow control: 300000 (block size 0, STmin 0) — ELM TX goes to ATSH 7E0
+                let fc = sendELM("300000", timeout: 3.0)
+                udsLog("FC: 300000", isTx: true)
+                _ = fc
+            case 2:
+                if seenFirst {
+                    let n = Int(b.dropFirst(1).prefix(1), radix: 16) ?? -1
+                    if n == -1 { continue }
+                    collected += String(b.dropFirst(2).prefix(b.count - 2))
+                }
+            default:
+                continue
+            }
+        }
+
+        if !seenFirst { return "ERR: NO RESPONSE \(frames.joined(separator: " | "))" }
+
+        if expectedLen > 0 { collected = String(collected.prefix(expectedLen * 2)) }
+        var r = collected.uppercased()
+        if r.count % 2 != 0 { r += "0" }
+        if r.hasPrefix("7F") {
+            let svc = r.dropFirst(2).prefix(2)
+            let pos = r.count >= 6 ? String(r.dropFirst(4).prefix(2)) : ""
+            return "NEG \(pos) (service \(svc) refused)"
+        }
+        return "POS \(r)"
+    }
+
+    // ---- presets ----
+    func udsEnterSession() {
+        DispatchQueue.main.async { self.udsBusy = true; self.udsStatus = "Attaching to bus…" }
+        DispatchQueue.global(qos: .userInitiated).async {
+            self.udsAttach()
+            let resp = self.udsSend("1003")
+            DispatchQueue.main.async {
+                self.udsSession = resp.hasPrefix("POS 50")
+                self.udsStatus = self.udsSession ? "In extended session (03)" : "Session refused (\(resp))"
+                self.udsBusy = false
+            }
+        }
+    }
+
+    func udsLeaveSession() {
+        DispatchQueue.main.async { self.udsBusy = true }
+        DispatchQueue.global(qos: .userInitiated).async {
+            _ = self.udsSend("1001")
+            self.udsDetach()
+            DispatchQueue.main.async {
+                self.udsSession = false
+                self.udsStatus = "Left session — normal polling resumed"
+                self.udsBusy = false
+            }
+        }
+    }
+
+    func udsReadPreset(_ title: String, payload: String) {
+        DispatchQueue.main.async { self.udsBusy = true; self.udsStatus = "Reading \(title)…" }
+        DispatchQueue.global(qos: .userInitiated).async {
+            let resp = self.udsSend(payload)
+            DispatchQueue.main.async {
+                self.udsStatus = "\(title): \(resp.prefix(120))"
+                self.udsBusy = false
+            }
+        }
+    }
+
+    /// Probe DIDs F180..F1FF — read-only discovery sweep for identity/service/clock data.
+    func udsProbeDIDRange() {
+        DispatchQueue.main.async { self.udsBusy = true; self.udsStatus = "Sweeping DIDs F180–F1FF (read-only)…" }
+        DispatchQueue.global(qos: .userInitiated).async {
+            var hits = 0
+            let start: UInt16 = 0xF180
+            for i in start...0xF1FF {
+                let hex = String(i, radix: 16).uppercased()
+                let resp = self.udsSend("22" + hex, timeout: 4.0)
+                if resp.hasPrefix("POS 62") {
+                    hits += 1
+                    self.udsLog("DID \(hex) → \(resp)")
+                }
+            }
+            DispatchQueue.main.async {
+                self.udsStatus = "DID sweep done — \(hits) responding DIDs logged."
+                self.udsBusy = false
+            }
+        }
+    }
+}
 extension OBDEngine: CBCentralManagerDelegate {
 
     func centralManagerDidUpdateState(_ central: CBCentralManager) {
@@ -644,6 +812,115 @@ struct DukePulseApp: App {
     }
 }
 
+struct WorkshopView: View {
+    @EnvironmentObject var engine: OBDEngine
+    @State private var cmdText = ""
+
+    var body: some View {
+        ScrollView {
+            VStack(spacing: 14) {
+                Text("UDS WORKSHOP — EXTENDED DIAGNOSTICS")
+                    .font(.system(size: 13, weight: .heavy, design: .monospaced))
+                    .foregroundColor(Color(red: 1.0, green: 0.42, blue: 0.04))
+
+                HStack(spacing: 8) {
+                    Button {
+                        engine.udsEnterSession()
+                    } label: {
+                        Text("ENTER SESSION").frame(maxWidth: .infinity).padding(10)
+                            .background(engine.udsSession ? Color(red: 0.2, green: 0.5, blue: 0.2).opacity(0.8) : Color(red: 1.0, green: 0.42, blue: 0.04))
+                            .foregroundColor(.white).cornerRadius(8)
+                    }
+                    .disabled(engine.udsBusy || !engine.connectionState.isConnected)
+                    Button {
+                        engine.udsLeaveSession()
+                    } label: {
+                        Text("LEAVE").frame(maxWidth: .infinity).padding(10)
+                            .background(Color(red: 0.3, green: 0.3, blue: 0.35)).foregroundColor(.white).cornerRadius(8)
+                    }
+                    .disabled(engine.udsBusy || !engine.udsSession)
+                }
+                .font(.system(size: 12, weight: .heavy, design: .monospaced))
+
+                Text(engine.udsStatus)
+                    .font(.system(size: 11, design: .monospaced))
+                    .foregroundColor(.white.opacity(0.8))
+
+                engineButton("READ VIN", "0902")
+                engineButton("READ ECU PART NO (22 F187)", "22F187")
+                engineButton("READ CALIBRATION ID (22 F189)", "22F189")
+                engineButton("READ PROGRAMMING ID (22 F190)", "22F190")
+                HStack(spacing: 8) {
+                    engineButton("DTC SETTING OFF (2801)", "2801")
+                    engineButton("DTC SETTING ON (2802)", "2802")
+                }
+                engineButton("SWEEP DIDs F180–F1FF (seeks clock/service data)", "SWEEP")
+
+                Divider().overlay(Color.white.opacity(0.15))
+
+                Text("RAW TESTER")
+                    .font(.system(size: 13, weight: .heavy, design: .monospaced))
+                    .foregroundColor(Color(red: 1.0, green: 0.42, blue: 0.04))
+                HStack(spacing: 8) {
+                    TextField("hex payload e.g. 22F190", text: $cmdText)
+                        .textFieldStyle(.roundedBorder)
+                        .autocorrectionDisabled()
+                        .textInputAutocapitalization(.characters)
+                        .font(.system(size: 13, design: .monospaced))
+                    Button {
+                        let t = cmdText.trimmingCharacters(in: .whitespaces)
+                        guard !t.isEmpty else { return }
+                        cmdText = ""
+                        let payload = t
+                        DispatchQueue.global(qos: .userInitiated).async {
+                            let resp = engine.udsSend(payload)
+                            DispatchQueue.main.async { engine.udsStatus = resp.prefix(120).description }
+                        }
+                    } label: {
+                        Image(systemName: "paperplane.fill").foregroundColor(Color(red: 1.0, green: 0.42, blue: 0.04))
+                    }
+                    .disabled(engine.udsBusy || !engine.udsSession)
+                }
+
+                Text("UDS log")
+                    .font(.system(size: 11, weight: .heavy, design: .monospaced))
+                    .foregroundColor(.white.opacity(0.6))
+                ForEach(engine.udsLog.suffix(40).reversed()) { e in
+                    HStack {
+                        Text(e.ts).font(.system(size: 9, design: .monospaced)).foregroundColor(.white.opacity(0.5))
+                        Text(e.text).font(.system(size: 10, design: .monospaced)).foregroundColor(e.isTx ? .cyan : .white.opacity(0.85))
+                        Spacer()
+                    }
+                }
+                if !engine.connectionState.isConnected {
+                    Text("Connect the ELM327 in the CONNECT tab first — the workshop pauses live polling while a session runs.")
+                        .font(.system(size: 10)).foregroundColor(.yellow)
+                }
+                Text("Write services (2E / 31) are attempted only on your say-so via the raw tester. Calibration/flash access is protected by the ECU's security key and is not attempted here.")
+                    .font(.system(size: 9)).foregroundColor(.white.opacity(0.45))
+            }
+            .padding(14)
+        }
+    }
+
+    private func engineButton(_ title: String, _ payload: String) -> some View {
+        Button {
+            if payload == "SWEEP" {
+                engine.udsProbeDIDRange()
+            } else if payload.hasPrefix("2") {
+                engine.udsReadPreset(title, payload: payload)
+            } else {
+                engine.udsReadPreset(title, payload: payload)
+            }
+        } label: {
+            Text(title).frame(maxWidth: .infinity).padding(10)
+                .background(Color(red: 0.14, green: 0.05, blue: 0.02)).foregroundColor(.white.opacity(0.95)).cornerRadius(8)
+        }
+        .disabled(engine.udsBusy || !engine.udsSession)
+        .font(.system(size: 11, weight: .heavy, design: .monospaced))
+    }
+}
+
 struct DukePulseRootView: View {
     @EnvironmentObject var engine: OBDEngine
     @State private var tab = 0
@@ -656,6 +933,7 @@ struct DukePulseRootView: View {
             DiagnosticsView().tabItem { Label("Faults", systemImage: "wrench.and.screwdriver") }.tag(3)
             ConnectView().tabItem { Label("Connect", systemImage: "antenna.radiowaves.left.and.right") }.tag(4)
             HelmetView().tabItem { Label("Helm", systemImage: "eyeglasses") }.tag(5)
+            WorkshopView().tabItem { Label("Shop", systemImage: "wrench.and.screwdriver.fill") }.tag(6)
         }
         .tint(Color(red: 1.0, green: 0.42, blue: 0.04))
         .onAppear { engine.startBluetooth() }

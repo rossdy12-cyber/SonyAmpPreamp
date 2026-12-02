@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 import CoreBluetooth
 import CoreLocation
 import MapKit
@@ -87,8 +88,13 @@ final class OBDEngine: NSObject, ObservableObject {
     // MARK: UDS Workshop state
     @Published var udsLog: [UDSLogEntry] = []
     @Published var udsBusy = false
-    @Published var udsStatus = "Not in session"
+    @Published var udsStatus = "Ready — connect ELM327 then tap Scan ECUs or Enter Session"
     @Published var udsSession = false
+    @Published var udsAttached = false
+    @Published var udsProtocol = ""
+    @Published var udsTxHeader = "7E0"
+    @Published var udsRxFilter = "7E8"
+    @Published var udsDiscoveredECUs: [String] = []
 
     private var central: CBCentralManager?
     private var peripheral: CBPeripheral?
@@ -434,139 +440,318 @@ extension OBDEngine {
     private func appendUDSLog(_ text: String, isTx: Bool = false) {
         DispatchQueue.main.async {
             self.udsLog.append(UDSLogEntry(ts: DateFormatter.localizedString(from: Date(), dateStyle: .none, timeStyle: .medium), text: text, isTx: isTx))
-            if self.udsLog.count > 250 { self.udsLog.removeFirst(self.udsLog.count - 250) }
+            if self.udsLog.count > 300 { self.udsLog.removeFirst(self.udsLog.count - 300) }
         }
     }
 
-    /// Switch ELM addressing for UDS talk: headers ON, manual ISO-TP framing (CAF0), TX to 7E0, filter responses from 7E8.
-    func udsAttach() {
+    private func decodeNRC(_ code: String) -> String {
+        switch code.uppercased() {
+        case "10": return "GeneralReject"
+        case "11": return "ServiceNotSupported"
+        case "12": return "SubFunctionNotSupported"
+        case "13": return "IncorrectLength"
+        case "21": return "BusyRepeatRequest"
+        case "22": return "ConditionsNotCorrect"
+        case "24": return "RequestSequenceError"
+        case "31": return "RequestOutOfRange"
+        case "33": return "SecurityAccessDenied"
+        case "78": return "ResponsePending"
+        case "7E": return "SubFunctionNotSupportedInActiveSession"
+        case "7F": return "ServiceNotSupportedInActiveSession"
+        default: return "NRC 0x\(code)"
+        }
+    }
+
+    private func asciiHint(fromHex hex: String) -> String? {
+        guard hex.count >= 8, hex.count % 2 == 0 else { return nil }
+        var bytes: [UInt8] = []
+        var idx = hex.startIndex
+        while idx < hex.endIndex {
+            let next = hex.index(idx, offsetBy: 2)
+            if let b = UInt8(hex[idx..<next], radix: 16) { bytes.append(b) }
+            idx = next
+        }
+        let printable = bytes.filter { $0 >= 32 && $0 <= 126 }
+        guard printable.count >= 4, printable.count * 2 >= bytes.count else { return nil }
+        return String(bytes: bytes.map { ($0 >= 32 && $0 <= 126) ? $0 : 46 }, encoding: .ascii)
+    }
+
+    private func isHexLine(_ s: String) -> Bool {
+        let clean = s.uppercased().replacingOccurrences(of: " ", with: "")
+        guard !clean.isEmpty else { return false }
+        return clean.allSatisfy { ($0 >= "0" && $0 <= "9") || ($0 >= "A" && $0 <= "F") }
+    }
+
+    /// Must be called on `cmdQueue`. Pauses live PID polling and configures ELM327 with
+    /// ATCAF1 (automatic 8-byte ISO-TP padding + hardware-speed Flow Control) and target CAN IDs.
+    func udsAttachOnQueue(txHeader: String? = nil, rxFilter: String? = nil) {
         stopPolling()
-        for c in ["ATH1", "ATCAF0", "ATSH7E0", "ATCRA7E8", "ATAT1"] {
-            _ = sendELM(c, timeout: 2.0)
+        let tx = (txHeader ?? udsTxHeader).uppercased().trimmingCharacters(in: .whitespaces)
+        let rx = (rxFilter ?? udsRxFilter).uppercased().trimmingCharacters(in: .whitespaces)
+
+        let dp = sendELM("ATDP", timeout: 2.0).joined(separator: " ")
+        let dpn = sendELM("ATDPN", timeout: 2.0).joined(separator: " ")
+        if !dp.isEmpty {
+            DispatchQueue.main.async { self.udsProtocol = "\(dp) (\(dpn))" }
+            appendUDSLog("BUS: \(dp) [\(dpn)]")
         }
+
+        var setup = ["ATE0", "ATL0", "ATS0", "ATCAF1", "ATH0", "ATAT1", "ATST64"]
+        if !tx.isEmpty { setup.append("ATSH\(tx)") }
+        if !rx.isEmpty && tx != "7DF" {
+            setup.append("ATCRA\(rx)")
+        } else {
+            setup.append("ATCRA")
+        }
+
+        var summary: [String] = []
+        for c in setup {
+            let r = sendELM(c, timeout: 2.0).joined(separator: " ")
+            summary.append("\(c)=\(r.isEmpty ? "ok" : r)")
+        }
+        appendUDSLog("INIT: " + summary.joined(separator: " "))
+        DispatchQueue.main.async { self.udsAttached = true }
     }
 
-    /// Restore normal OBD polling addressing.
-    func udsDetach() {
-        for c in ["ATCRA", "ATCAF1", "ATH0"] {
+    /// Must be called on `cmdQueue`. Restores normal OBD polling addressing.
+    func udsDetachOnQueue() {
+        for c in ["ATCRA", "ATSH7DF", "ATCAF1", "ATH0", "ATAT1"] {
             _ = sendELM(c, timeout: 2.0)
+        }
+        DispatchQueue.main.async {
+            self.udsAttached = false
+            self.udsSession = false
         }
         startPolling()
     }
 
-    /// Send a UDS payload (hex string, no spaces), auto-handle ISO-TP multiframe responses.
-    /// Returns reassembled response payload hex, or the negative-response code.
-    func udsSend(_ payload: String, timeout: TimeInterval = 6.0) -> String {
+    /// Must be called on `cmdQueue`. Sends raw UDS payload with ELM327 ATCAF1 (8-byte padded CAN + auto Flow Control).
+    func udsSendOnQueue(_ payload: String, timeout: TimeInterval = 5.0) -> String {
         let clean = payload.uppercased().replacingOccurrences(of: " ", with: "")
         guard !clean.isEmpty, clean.count % 2 == 0,
               UInt8(clean.prefix(2), radix: 16) != nil else { return "ERR: BAD HEX" }
 
-        let dataLen = clean.count / 2
-        let tx: String
-        if dataLen > 7 {
-            // ISO-TP first frame: 1LLL
-            let lenHex = String(dataLen, radix: 16).uppercased()
-            let padded = String(repeating: "0", count: max(0, 3 - lenHex.count)) + lenHex
-            tx = "1" + padded + clean
-        } else {
-            tx = String(format: "%02X", dataLen) + clean
-        }
-        appendUDSLog("TX: \(tx)", isTx: true)
-
-        let lines = sendELM(tx, timeout: timeout)
-        var frames = lines.filter { $0.uppercased().hasPrefix("7E8") || (!$0.isEmpty && $0.first?.isNumber == true) }
-        // strip source ids if present (ATH1 mode lines look like "7E8...")
-        var collected = ""
-        var seenFirst = false
-        var expectedLen = 0
-        var idx = 0
-        while idx < frames.count {
-            let line = frames[idx]
-            idx += 1
-            var b = line.uppercased().replacingOccurrences(of: " ", with: "")
-            if b.hasPrefix("7E8") { b = String(b.dropFirst(3)) }
-            guard b.count >= 2 else { continue }
-            let pci = Int(b.prefix(1), radix: 16) ?? -1
-            switch pci {
-            case 0:
-                let len = Int(b.dropFirst(1).prefix(1), radix: 16) ?? 0
-                collected += String(b.dropFirst(2).prefix(len * 2))
-                seenFirst = true
-            case 1:
-                let len = (Int(b.dropFirst(1).prefix(1), radix: 16) ?? 0) * 256 + (Int(b.dropFirst(2).prefix(2), radix: 16) ?? 0)
-                expectedLen = len
-                collected = String(b.dropFirst(4).prefix(min(len * 2, max(0, b.count - 4))))
-                seenFirst = true
-                // flow control: 300000 (block size 0, STmin 0) — ELM TX goes to ATSH 7E0
-                appendUDSLog("FC: 300000", isTx: true)
-                let fc = sendELM("300000", timeout: 3.0)
-                let fcFrames = fc.filter { $0.uppercased().hasPrefix("7E8") || (!$0.isEmpty && $0.first?.isNumber == true) }
-                frames.append(contentsOf: fcFrames)
-            case 2:
-                if seenFirst {
-                    let n = Int(b.dropFirst(1).prefix(1), radix: 16) ?? -1
-                    if n == -1 { continue }
-                    collected += String(b.dropFirst(2).prefix(max(0, b.count - 2)))
-                }
-            default:
-                continue
-            }
-        }
-
-        if !seenFirst {
-            let err = "ERR: NO RESPONSE \(frames.joined(separator: " | "))"
-            appendUDSLog(err)
+        appendUDSLog("TX [\(udsTxHeader)]: \(clean)", isTx: true)
+        let lines = sendELM(clean, timeout: timeout)
+        if lines.isEmpty {
+            let err = "ERR: TIMEOUT (adapter silent)"
+            appendUDSLog("RX: \(err)")
             return err
         }
 
-        if expectedLen > 0 { collected = String(collected.prefix(expectedLen * 2)) }
-        var r = collected.uppercased()
-        if r.count % 2 != 0 { r += "0" }
-        if r.hasPrefix("7F") {
-            let svc = r.dropFirst(2).prefix(2)
-            let pos = r.count >= 6 ? String(r.dropFirst(4).prefix(2)) : ""
-            let neg = "NEG \(pos) (service \(svc) refused)"
-            appendUDSLog("RX: \(neg)")
-            return neg
+        let joinedRaw = lines.joined(separator: " | ")
+        // Catch plain ELM error messages immediately and log them clearly
+        let upperJoined = joinedRaw.uppercased()
+        if upperJoined.contains("NO DATA") || upperJoined.contains("UNABLE TO CONNECT") ||
+           upperJoined.contains("CAN ERROR") || upperJoined.contains("BUS INIT") ||
+           upperJoined == "?" {
+            let err = "ERR: \(joinedRaw)"
+            appendUDSLog("RX: \(err)")
+            return err
         }
-        let pos = "POS \(r)"
+
+        // Reassemble ELM327 ATCAF1 multi-line ("014" / "0:..." / "1:...") OR single-line hex OR ATH1 headered frames
+        var collected = ""
+        var expectedBytes = 0
+        let hasIndexedLines = lines.contains { $0.contains(":") }
+
+        if hasIndexedLines {
+            for line in lines {
+                let t = line.uppercased().replacingOccurrences(of: " ", with: "")
+                if let colon = t.firstIndex(of: ":") {
+                    let after = String(t[t.index(after: colon)...])
+                    if isHexLine(after) { collected += after }
+                } else if t.count == 3, let lenVal = Int(t, radix: 16) {
+                    expectedBytes = lenVal
+                }
+            }
+        } else {
+            for line in lines {
+                var t = line.uppercased().replacingOccurrences(of: " ", with: "")
+                guard isHexLine(t) else { continue }
+                // Handle optional 11-bit header (e.g. 7E8...) if an adapter kept ATH1 on
+                if t.count >= 7 && (t.hasPrefix("7E") || t.hasPrefix("7")) && (t.count % 2 == 1) {
+                    t = String(t.dropFirst(3))
+                    if let pci = Int(t.prefix(1), radix: 16) {
+                        if pci == 0, t.count >= 2, let l = Int(t.dropFirst(1).prefix(1), radix: 16) {
+                            collected += String(t.dropFirst(2).prefix(l * 2))
+                            continue
+                        } else if pci == 1, t.count >= 4 {
+                            expectedBytes = (Int(t.dropFirst(1).prefix(1), radix: 16) ?? 0) * 256 + (Int(t.dropFirst(2).prefix(2), radix: 16) ?? 0)
+                            collected += String(t.dropFirst(4))
+                            continue
+                        } else if pci == 2, t.count >= 2 {
+                            collected += String(t.dropFirst(2))
+                            continue
+                        }
+                    }
+                }
+                collected += t
+            }
+        }
+
+        if collected.isEmpty {
+            let err = "ERR: UNPARSED (\(joinedRaw))"
+            appendUDSLog("RX: \(err)")
+            return err
+        }
+        if expectedBytes > 0 {
+            collected = String(collected.prefix(expectedBytes * 2))
+        }
+
+        // Handle 7F xx 78 (ResponsePending) embedded before real reply
+        if collected.hasPrefix("7F") && collected.count >= 6 {
+            let svc = String(collected.dropFirst(2).prefix(2))
+            let nrc = String(collected.dropFirst(4).prefix(2))
+            if nrc == "78" && collected.count > 6 {
+                collected = String(collected.dropFirst(6))
+            } else {
+                let neg = "NEG \(nrc) \(decodeNRC(nrc)) (svc \(svc))"
+                appendUDSLog("RX: \(neg) [raw: \(joinedRaw)]")
+                return neg
+            }
+        }
+
+        let pos = "POS \(collected)"
+        if let txt = asciiHint(fromHex: String(collected.dropFirst(min(6, collected.count)))) {
+            appendUDSLog("RX: \(pos)  \"\(txt)\"")
+            return "\(pos) (\"\(txt)\")"
+        }
         appendUDSLog("RX: \(pos)")
         return pos
     }
 
-    // ---- presets ----
-    func udsEnterSession() {
-        DispatchQueue.main.async { self.udsBusy = true; self.udsStatus = "Attaching to bus…" }
-        DispatchQueue.global(qos: .userInitiated).async {
-            self.udsAttach()
-            let resp = self.udsSend("1003")
+    // ---- public UI actions (all serialized cleanly on cmdQueue) ----
+
+    func udsSelectTarget(tx: String, rx: String) {
+        let cleanTx = tx.uppercased().trimmingCharacters(in: .whitespaces)
+        let cleanRx = rx.uppercased().trimmingCharacters(in: .whitespaces)
+        udsTxHeader = cleanTx
+        udsRxFilter = cleanRx
+        guard connectionState.isConnected else { return }
+        udsBusy = true
+        udsStatus = "Switching target → TX \(cleanTx) / RX \(cleanRx.isEmpty ? "ANY" : cleanRx)…"
+        cmdQueue.async { [weak self] in
+            guard let self = self else { return }
+            self.udsAttachOnQueue(txHeader: cleanTx, rxFilter: cleanRx)
             DispatchQueue.main.async {
-                self.udsSession = resp.hasPrefix("POS 50")
-                self.udsStatus = self.udsSession ? "In extended session (03)" : "Session refused (\(resp))"
+                self.udsSession = false
+                self.udsStatus = "Target TX \(cleanTx) / RX \(cleanRx.isEmpty ? "ANY" : cleanRx) ready"
+                self.udsBusy = false
+            }
+        }
+    }
+
+    func udsScanECUs() {
+        DispatchQueue.main.async {
+            self.udsBusy = true
+            self.udsDiscoveredECUs = []
+            self.udsStatus = "Scanning KTM CAN bus for ECUs (Engine / ABS / TFT Dash)…"
+        }
+        cmdQueue.async { [weak self] in
+            guard let self = self else { return }
+            self.stopPolling()
+            let dp = self.sendELM("ATDP", timeout: 2.0).joined(separator: " ")
+            let dpn = self.sendELM("ATDPN", timeout: 2.0).joined(separator: " ")
+            DispatchQueue.main.async { self.udsProtocol = "\(dp) (\(dpn))" }
+            self.appendUDSLog("SCAN START — Protocol: \(dp) [\(dpn)]")
+
+            for c in ["ATE0", "ATL0", "ATS0", "ATCAF1", "ATH1", "ATCRA", "ATST32"] {
+                _ = self.sendELM(c, timeout: 1.5)
+            }
+
+            var found: [String] = []
+            func recordHits(tx: String, probe: String, lines: [String]) {
+                for line in lines {
+                    let u = line.uppercased().replacingOccurrences(of: " ", with: "")
+                    if u.isEmpty || u.contains("NODATA") || u.contains("ERROR") || u == "?" || u == "OK" { continue }
+                    let hdr = u.count >= 3 ? String(u.prefix(3)) : u
+                    let tag = "TX \(tx) → RX \(hdr) (\(probe): \(u.prefix(20)))"
+                    self.appendUDSLog("FOUND: \(tag)")
+                    if !found.contains(where: { $0.hasPrefix("TX \(tx) → RX \(hdr)") }) {
+                        found.append(tag)
+                    }
+                }
+            }
+
+            // 1. Functional broadcast scan (finds OBD/UDS ECUs immediately)
+            _ = self.sendELM("ATSH7DF", timeout: 1.5)
+            for p in ["0100", "3E00", "1003"] {
+                recordHits(tx: "7DF", probe: p, lines: self.sendELM(p, timeout: 2.0))
+            }
+
+            // 2. Physical address scan: standard 7E0-7E7 + common KTM/Bosch dash & ABS IDs
+            let candidates = ["7E0", "7E1", "7E2", "7E3", "7E4", "710", "714", "720", "740", "760", "6E0"]
+            for tx in candidates {
+                _ = self.sendELM("ATSH\(tx)", timeout: 1.5)
+                let r1 = self.sendELM("3E00", timeout: 1.2)
+                recordHits(tx: tx, probe: "3E00", lines: r1)
+                let r2 = self.sendELM("22F187", timeout: 1.2)
+                recordHits(tx: tx, probe: "22F187", lines: r2)
+            }
+
+            // Re-attach cleanly to selected target
+            self.udsAttachOnQueue()
+            DispatchQueue.main.async {
+                self.udsDiscoveredECUs = found
+                self.udsStatus = found.isEmpty
+                    ? "Scan finished — 0 UDS replies (check ignition ON & protocol above)"
+                    : "Scan found \(found.count) responding ECU path(s) — see log"
+                self.udsBusy = false
+            }
+        }
+    }
+
+    func udsEnterSession(_ sessionHex: String = "1003") {
+        DispatchQueue.main.async { self.udsBusy = true; self.udsStatus = "Attaching & entering session (\(sessionHex))…" }
+        cmdQueue.async { [weak self] in
+            guard let self = self else { return }
+            self.udsAttachOnQueue()
+            let resp = self.udsSendOnQueue(sessionHex, timeout: 4.0)
+            let ok = resp.hasPrefix("POS 50")
+            DispatchQueue.main.async {
+                self.udsSession = ok
+                self.udsStatus = ok ? "In session \(sessionHex) (\(resp))" : "Session \(sessionHex) → \(resp)"
                 self.udsBusy = false
             }
         }
     }
 
     func udsLeaveSession() {
-        DispatchQueue.main.async { self.udsBusy = true }
-        DispatchQueue.global(qos: .userInitiated).async {
-            _ = self.udsSend("1001")
-            self.udsDetach()
+        DispatchQueue.main.async { self.udsBusy = true; self.udsStatus = "Leaving UDS & resuming live polling…" }
+        cmdQueue.async { [weak self] in
+            guard let self = self else { return }
+            if self.udsSession { _ = self.udsSendOnQueue("1001", timeout: 2.0) }
+            self.udsDetachOnQueue()
             DispatchQueue.main.async {
                 self.udsSession = false
-                self.udsStatus = "Left session — normal polling resumed"
+                self.udsStatus = "Left workshop — normal live polling resumed"
                 self.udsBusy = false
             }
         }
     }
 
     func udsReadPreset(_ title: String, payload: String) {
-        DispatchQueue.main.async { self.udsBusy = true; self.udsStatus = "Reading \(title)…" }
-        DispatchQueue.global(qos: .userInitiated).async {
-            let resp = self.udsSend(payload)
+        DispatchQueue.main.async { self.udsBusy = true; self.udsStatus = "Sending \(title) (\(payload))…" }
+        cmdQueue.async { [weak self] in
+            guard let self = self else { return }
+            if !self.udsAttached { self.udsAttachOnQueue() }
+            let resp = self.udsSendOnQueue(payload, timeout: 5.0)
             DispatchQueue.main.async {
-                self.udsStatus = "\(title): \(resp.prefix(120))"
+                self.udsStatus = "\(title): \(resp.prefix(140))"
+                self.udsBusy = false
+            }
+        }
+    }
+
+    func udsSendRawAsync(_ payload: String) {
+        DispatchQueue.main.async { self.udsBusy = true; self.udsStatus = "TX \(payload)…" }
+        cmdQueue.async { [weak self] in
+            guard let self = self else { return }
+            if !self.udsAttached { self.udsAttachOnQueue() }
+            let resp = self.udsSendOnQueue(payload, timeout: 5.0)
+            DispatchQueue.main.async {
+                self.udsStatus = String(resp.prefix(140))
                 self.udsBusy = false
             }
         }
@@ -574,20 +759,22 @@ extension OBDEngine {
 
     /// Probe DIDs F180..F1FF — read-only discovery sweep for identity/service/clock data.
     func udsProbeDIDRange() {
-        DispatchQueue.main.async { self.udsBusy = true; self.udsStatus = "Sweeping DIDs F180–F1FF (read-only)…" }
-        DispatchQueue.global(qos: .userInitiated).async {
+        DispatchQueue.main.async { self.udsBusy = true; self.udsStatus = "Sweeping DIDs F180–F1FF on \(self.udsTxHeader) (read-only)…" }
+        cmdQueue.async { [weak self] in
+            guard let self = self else { return }
+            if !self.udsAttached { self.udsAttachOnQueue() }
             var hits = 0
             let start: UInt16 = 0xF180
             for i in start...0xF1FF {
                 let hex = String(i, radix: 16).uppercased()
-                let resp = self.udsSend("22" + hex, timeout: 4.0)
+                let resp = self.udsSendOnQueue("22" + hex, timeout: 2.0)
                 if resp.hasPrefix("POS 62") {
                     hits += 1
-                    self.appendUDSLog("DID \(hex) → \(resp)")
+                    self.appendUDSLog("★ DID \(hex) → \(resp)")
                 }
             }
             DispatchQueue.main.async {
-                self.udsStatus = "DID sweep done — \(hits) responding DIDs logged."
+                self.udsStatus = "DID sweep done on \(self.udsTxHeader) — \(hits) responding DIDs logged."
                 self.udsBusy = false
             }
         }
@@ -828,54 +1015,124 @@ struct DukePulseApp: App {
 struct WorkshopView: View {
     @EnvironmentObject var engine: OBDEngine
     @State private var cmdText = ""
+    @State private var copiedNotice = false
+
+    private let targets: [(label: String, tx: String, rx: String)] = [
+        ("ECU 7E0", "7E0", "7E8"),
+        ("MOD1 7E1", "7E1", "7E9"),
+        ("DASH 7E2", "7E2", "7EA"),
+        ("BCAST 7DF", "7DF", "")
+    ]
 
     var body: some View {
         ScrollView {
-            VStack(spacing: 14) {
+            VStack(spacing: 12) {
                 Text("UDS WORKSHOP — EXTENDED DIAGNOSTICS")
                     .font(.system(size: 13, weight: .heavy, design: .monospaced))
                     .foregroundColor(Color(red: 1.0, green: 0.42, blue: 0.04))
 
+                if !engine.udsProtocol.isEmpty {
+                    Text("BUS: \(engine.udsProtocol)")
+                        .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                        .foregroundColor(.cyan.opacity(0.9))
+                }
+
+                // Target ECU selector chips
+                HStack(spacing: 6) {
+                    ForEach(targets.indices, id: \.self) { idx in
+                        let t = targets[idx]
+                        let selected = engine.udsTxHeader == t.tx
+                        Button {
+                            engine.udsSelectTarget(tx: t.tx, rx: t.rx)
+                        } label: {
+                            Text(t.label)
+                                .font(.system(size: 10, weight: .bold, design: .monospaced))
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 7)
+                                .background(selected ? Color(red: 1.0, green: 0.42, blue: 0.04) : Color.white.opacity(0.08))
+                                .foregroundColor(.white)
+                                .cornerRadius(7)
+                        }
+                        .disabled(engine.udsBusy)
+                    }
+                }
+
+                // Primary Scan & Session controls
+                Button {
+                    engine.udsScanECUs()
+                } label: {
+                    Text("SCAN KTM CAN BUS (FIND ENGINE / ABS / TFT DASH)")
+                        .frame(maxWidth: .infinity).padding(10)
+                        .background(Color(red: 0.08, green: 0.32, blue: 0.48))
+                        .foregroundColor(.white).cornerRadius(8)
+                }
+                .font(.system(size: 11, weight: .heavy, design: .monospaced))
+                .disabled(engine.udsBusy || !engine.connectionState.isConnected)
+
                 HStack(spacing: 8) {
                     Button {
-                        engine.udsEnterSession()
+                        engine.udsEnterSession("1003")
                     } label: {
-                        Text("ENTER SESSION").frame(maxWidth: .infinity).padding(10)
-                            .background(engine.udsSession ? Color(red: 0.2, green: 0.5, blue: 0.2).opacity(0.8) : Color(red: 1.0, green: 0.42, blue: 0.04))
+                        Text("ENTER UDS (1003)").frame(maxWidth: .infinity).padding(10)
+                            .background(engine.udsSession ? Color(red: 0.2, green: 0.5, blue: 0.2).opacity(0.85) : Color(red: 1.0, green: 0.42, blue: 0.04))
                             .foregroundColor(.white).cornerRadius(8)
                     }
                     .disabled(engine.udsBusy || !engine.connectionState.isConnected)
                     Button {
                         engine.udsLeaveSession()
                     } label: {
-                        Text("LEAVE").frame(maxWidth: .infinity).padding(10)
+                        Text("LEAVE / POLL").frame(maxWidth: .infinity).padding(10)
                             .background(Color(red: 0.3, green: 0.3, blue: 0.35)).foregroundColor(.white).cornerRadius(8)
                     }
-                    .disabled(engine.udsBusy || !engine.udsSession)
+                    .disabled(engine.udsBusy || (!engine.udsAttached && !engine.udsSession))
                 }
-                .font(.system(size: 12, weight: .heavy, design: .monospaced))
+                .font(.system(size: 11, weight: .heavy, design: .monospaced))
 
                 Text(engine.udsStatus)
                     .font(.system(size: 11, design: .monospaced))
-                    .foregroundColor(.white.opacity(0.8))
+                    .foregroundColor(.white.opacity(0.85))
+                    .multilineTextAlignment(.center)
 
-                engineButton("READ VIN", "0902")
-                engineButton("READ ECU PART NO (22 F187)", "22F187")
-                engineButton("READ CALIBRATION ID (22 F189)", "22F189")
-                engineButton("READ PROGRAMMING ID (22 F190)", "22F190")
-                HStack(spacing: 8) {
-                    engineButton("DTC SETTING OFF (2801)", "2801")
-                    engineButton("DTC SETTING ON (2802)", "2802")
+                if !engine.udsDiscoveredECUs.isEmpty {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("DISCOVERED MODULES:")
+                            .font(.system(size: 10, weight: .heavy, design: .monospaced))
+                            .foregroundColor(.green)
+                        ForEach(engine.udsDiscoveredECUs, id: \.self) { hit in
+                            Text(hit)
+                                .font(.system(size: 10, design: .monospaced))
+                                .foregroundColor(.white.opacity(0.9))
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(10)
+                    .background(Color.green.opacity(0.12))
+                    .cornerRadius(8)
                 }
-                engineButton("SWEEP DIDs F180–F1FF (seeks clock/service data)", "SWEEP")
+
+                Group {
+                    HStack(spacing: 8) {
+                        engineButton("TESTER PRESENT (3E00)", "3E00")
+                        engineButton("KWP EXT (1081)", "1081")
+                    }
+                    engineButton("READ VIN (OBD 0902)", "0902")
+                    engineButton("READ ECU PART NO (22 F187)", "22F187")
+                    engineButton("READ CALIBRATION ID (22 F189)", "22F189")
+                    engineButton("READ VIN UDS (22 F190)", "22F190")
+                    HStack(spacing: 8) {
+                        engineButton("DTC SETTING OFF (2801)", "2801")
+                        engineButton("DTC SETTING ON (2802)", "2802")
+                    }
+                    engineButton("SWEEP DIDs F180–F1FF (seeks clock/service data)", "SWEEP")
+                }
 
                 Divider().overlay(Color.white.opacity(0.15))
 
-                Text("RAW TESTER")
+                Text("RAW TESTER (TX \(engine.udsTxHeader))")
                     .font(.system(size: 13, weight: .heavy, design: .monospaced))
                     .foregroundColor(Color(red: 1.0, green: 0.42, blue: 0.04))
                 HStack(spacing: 8) {
-                    TextField("hex payload e.g. 22F190", text: $cmdText)
+                    TextField("hex payload e.g. 22F190 or 0902", text: $cmdText)
                         .textFieldStyle(.roundedBorder)
                         .autocorrectionDisabled()
                         .textInputAutocapitalization(.characters)
@@ -884,29 +1141,43 @@ struct WorkshopView: View {
                         let t = cmdText.trimmingCharacters(in: .whitespaces)
                         guard !t.isEmpty else { return }
                         cmdText = ""
-                        let payload = t
-                        DispatchQueue.global(qos: .userInitiated).async {
-                            let resp = engine.udsSend(payload)
-                            DispatchQueue.main.async { engine.udsStatus = resp.prefix(120).description }
-                        }
+                        engine.udsSendRawAsync(t)
                     } label: {
                         Image(systemName: "paperplane.fill").foregroundColor(Color(red: 1.0, green: 0.42, blue: 0.04))
                     }
-                    .disabled(engine.udsBusy || !engine.udsSession)
+                    .disabled(engine.udsBusy || !engine.connectionState.isConnected)
                 }
 
-                Text("UDS log")
-                    .font(.system(size: 11, weight: .heavy, design: .monospaced))
-                    .foregroundColor(.white.opacity(0.6))
-                ForEach(Array(engine.udsLog.suffix(40).reversed())) { e in
-                    HStack {
+                HStack {
+                    Text("UDS LOG")
+                        .font(.system(size: 11, weight: .heavy, design: .monospaced))
+                        .foregroundColor(.white.opacity(0.6))
+                    Spacer()
+                    Button {
+                        let txt = engine.udsLog.map { "\($0.ts) \($0.text)" }.joined(separator: "\n")
+                        UIPasteboard.general.string = txt
+                        copiedNotice = true
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) { copiedNotice = false }
+                    } label: {
+                        Text(copiedNotice ? "COPIED!" : "COPY LOG")
+                            .font(.system(size: 10, weight: .bold, design: .monospaced))
+                            .padding(.horizontal, 8).padding(.vertical, 4)
+                            .background(Color.white.opacity(0.12))
+                            .foregroundColor(.white)
+                            .cornerRadius(6)
+                    }
+                    .disabled(engine.udsLog.isEmpty)
+                }
+
+                ForEach(Array(engine.udsLog.suffix(60).reversed())) { e in
+                    HStack(alignment: .top, spacing: 6) {
                         Text(e.ts).font(.system(size: 9, design: .monospaced)).foregroundColor(.white.opacity(0.5))
-                        Text(e.text).font(.system(size: 10, design: .monospaced)).foregroundColor(e.isTx ? .cyan : .white.opacity(0.85))
+                        Text(e.text).font(.system(size: 10, design: .monospaced)).foregroundColor(e.isTx ? .cyan : .white.opacity(0.88))
                         Spacer()
                     }
                 }
                 if !engine.connectionState.isConnected {
-                    Text("Connect the ELM327 in the CONNECT tab first — the workshop pauses live polling while a session runs.")
+                    Text("Connect the ELM327 in the CONNECT tab first — the workshop pauses live polling while active.")
                         .font(.system(size: 10)).foregroundColor(.yellow)
                 }
                 Text("Write services (2E / 31) are attempted only on your say-so via the raw tester. Calibration/flash access is protected by the ECU's security key and is not attempted here.")
@@ -920,8 +1191,8 @@ struct WorkshopView: View {
         Button {
             if payload == "SWEEP" {
                 engine.udsProbeDIDRange()
-            } else if payload.hasPrefix("2") {
-                engine.udsReadPreset(title, payload: payload)
+            } else if payload == "1081" {
+                engine.udsEnterSession("1081")
             } else {
                 engine.udsReadPreset(title, payload: payload)
             }
@@ -929,7 +1200,7 @@ struct WorkshopView: View {
             Text(title).frame(maxWidth: .infinity).padding(10)
                 .background(Color(red: 0.14, green: 0.05, blue: 0.02)).foregroundColor(.white.opacity(0.95)).cornerRadius(8)
         }
-        .disabled(engine.udsBusy || !engine.udsSession)
+        .disabled(engine.udsBusy || !engine.connectionState.isConnected)
         .font(.system(size: 11, weight: .heavy, design: .monospaced))
     }
 }

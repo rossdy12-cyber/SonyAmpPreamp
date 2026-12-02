@@ -6,7 +6,7 @@ Helmet HUD, and — new in this release — a **UDS Workshop** for extended
 diagnostics.
 
 - **Bundle ID:** `com.ross.dukepulse`
-- **Version:** `1.2.1` (`MARKETING_VERSION`), build `3` (`CURRENT_PROJECT_VERSION`)
+- **Version:** `1.2.1` (`MARKETING_VERSION`), build `4` (`CURRENT_PROJECT_VERSION`)
 - **Min iOS:** 16.0 · iPhone portrait · SwiftUI + WKWebView-free, MapKit Garage
 - **Source:** `DukePulse/DukePulse/DukePulseApp.swift` (single-file app, ~2.3k lines)
 - **Project generation:** `project.yml` (xcodegen) at this folder root
@@ -114,7 +114,7 @@ curl -fsSL "https://navidrome.nas-server.co.uk/sidestore-api/verify-ipa?bundleId
 | File | Key | Value |
 |---|---|---|
 | `DukePulse/project.yml` | `MARKETING_VERSION` | `1.2.1` |
-| `DukePulse/project.yml` | `CURRENT_PROJECT_VERSION` | `3` |
+| `DukePulse/project.yml` | `CURRENT_PROJECT_VERSION` | `4` |
 | `DukePulse/build-and-publish.sh` | `VERSION` | `1.2.1` |
 
 (If a future change bumps these, keep all three in sync — GitHub Actions reads

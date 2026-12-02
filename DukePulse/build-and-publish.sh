@@ -1,5 +1,12 @@
+#!/usr/bin/env bash
+set -uo pipefail
+
+STORE_URL="https://navidrome.nas-server.co.uk"
+TOKEN="${SIDESTORE_UPLOAD_TOKEN:?set SIDESTORE_UPLOAD_TOKEN}"
 VERSION="1.2.1"
+BUNDLE_ID="com.ross.dukepulse"
 APP_NAME="DukePulse"
+DISPLAY_NAME="DukePulse"
 
 cd "$(dirname "$0")"
 LOG="/tmp/dukepulse_build.log"
@@ -37,7 +44,7 @@ echo "=== Upload to TrueNAS for 365-day signing ==="
 curl -fsSL -X POST \
   -H "X-Upload-Token: $TOKEN" \
   -H "Content-Type: application/octet-stream" \
-  -H "X-App-Subtitle: KTM Duke 125 Bluetooth OBD2 Live Engine Reader" \
+  -H "X-App-Subtitle: KTM Duke 125 OBD2 reader + UDS workshop" \
   --data-binary @"out/${APP_NAME}.ipa" \
   "$STORE_URL/sidestore-api/upload?bundleId=${BUNDLE_ID}&version=${VERSION}&name=${DISPLAY_NAME}" \
   | tee out/publish.json

@@ -17,6 +17,8 @@ enum ConnectionState: Equatable {
     case connecting(String)
     case initializing
     case connected
+
+    var isConnected: Bool { self == .connected }
 }
 
 struct OBDSensor: Identifiable {
@@ -429,24 +431,24 @@ extension OBDEngine {
 
     // MARK: UDS Workshop (extended diagnostics over ELM327 — no security access required)
 
-    private func udsLog(_ text: String, isTx: Bool = false) {
+    private func appendUDSLog(_ text: String, isTx: Bool = false) {
         DispatchQueue.main.async {
             self.udsLog.append(UDSLogEntry(ts: DateFormatter.localizedString(from: Date(), dateStyle: .none, timeStyle: .medium), text: text, isTx: isTx))
             if self.udsLog.count > 250 { self.udsLog.removeFirst(self.udsLog.count - 250) }
         }
     }
 
-    /// Switch ELM addressing for UDS talk: headers ON, TX to 7E0, filter responses from 7E8.
+    /// Switch ELM addressing for UDS talk: headers ON, manual ISO-TP framing (CAF0), TX to 7E0, filter responses from 7E8.
     func udsAttach() {
         stopPolling()
-        for c in ["ATH1", "ATSH7E0", "ATCRA7E8", "ATAT1"] {
+        for c in ["ATH1", "ATCAF0", "ATSH7E0", "ATCRA7E8", "ATAT1"] {
             _ = sendELM(c, timeout: 2.0)
         }
     }
 
     /// Restore normal OBD polling addressing.
     func udsDetach() {
-        for c in ["ATCRA", "ATH0"] {
+        for c in ["ATCRA", "ATCAF1", "ATH0"] {
             _ = sendELM(c, timeout: 2.0)
         }
         startPolling()
@@ -459,18 +461,17 @@ extension OBDEngine {
         guard !clean.isEmpty, clean.count % 2 == 0,
               UInt8(clean.prefix(2), radix: 16) != nil else { return "ERR: BAD HEX" }
 
-        var hexOut = clean
-        var dataLen = clean.count / 2
-        var tx = clean
+        let dataLen = clean.count / 2
+        let tx: String
         if dataLen > 7 {
             // ISO-TP first frame: 1LLL
             let lenHex = String(dataLen, radix: 16).uppercased()
             let padded = String(repeating: "0", count: max(0, 3 - lenHex.count)) + lenHex
             tx = "1" + padded + clean
         } else {
-            tx = String(dataLen, radix: 16).uppercased() + clean
+            tx = String(format: "%02X", dataLen) + clean
         }
-        udsLog("TX: \(tx)", isTx: true)
+        appendUDSLog("TX: \(tx)", isTx: true)
 
         let lines = sendELM(tx, timeout: timeout)
         var frames = lines.filter { $0.uppercased().hasPrefix("7E8") || (!$0.isEmpty && $0.first?.isNumber == true) }
@@ -478,7 +479,10 @@ extension OBDEngine {
         var collected = ""
         var seenFirst = false
         var expectedLen = 0
-        for line in frames {
+        var idx = 0
+        while idx < frames.count {
+            let line = frames[idx]
+            idx += 1
             var b = line.uppercased().replacingOccurrences(of: " ", with: "")
             if b.hasPrefix("7E8") { b = String(b.dropFirst(3)) }
             guard b.count >= 2 else { continue }
@@ -491,24 +495,29 @@ extension OBDEngine {
             case 1:
                 let len = (Int(b.dropFirst(1).prefix(1), radix: 16) ?? 0) * 256 + (Int(b.dropFirst(2).prefix(2), radix: 16) ?? 0)
                 expectedLen = len
-                collected = String(b.dropFirst(4).prefix(min(len * 2, b.count - 4)))
+                collected = String(b.dropFirst(4).prefix(min(len * 2, max(0, b.count - 4))))
                 seenFirst = true
                 // flow control: 300000 (block size 0, STmin 0) — ELM TX goes to ATSH 7E0
+                appendUDSLog("FC: 300000", isTx: true)
                 let fc = sendELM("300000", timeout: 3.0)
-                udsLog("FC: 300000", isTx: true)
-                _ = fc
+                let fcFrames = fc.filter { $0.uppercased().hasPrefix("7E8") || (!$0.isEmpty && $0.first?.isNumber == true) }
+                frames.append(contentsOf: fcFrames)
             case 2:
                 if seenFirst {
                     let n = Int(b.dropFirst(1).prefix(1), radix: 16) ?? -1
                     if n == -1 { continue }
-                    collected += String(b.dropFirst(2).prefix(b.count - 2))
+                    collected += String(b.dropFirst(2).prefix(max(0, b.count - 2)))
                 }
             default:
                 continue
             }
         }
 
-        if !seenFirst { return "ERR: NO RESPONSE \(frames.joined(separator: " | "))" }
+        if !seenFirst {
+            let err = "ERR: NO RESPONSE \(frames.joined(separator: " | "))"
+            appendUDSLog(err)
+            return err
+        }
 
         if expectedLen > 0 { collected = String(collected.prefix(expectedLen * 2)) }
         var r = collected.uppercased()
@@ -516,9 +525,13 @@ extension OBDEngine {
         if r.hasPrefix("7F") {
             let svc = r.dropFirst(2).prefix(2)
             let pos = r.count >= 6 ? String(r.dropFirst(4).prefix(2)) : ""
-            return "NEG \(pos) (service \(svc) refused)"
+            let neg = "NEG \(pos) (service \(svc) refused)"
+            appendUDSLog("RX: \(neg)")
+            return neg
         }
-        return "POS \(r)"
+        let pos = "POS \(r)"
+        appendUDSLog("RX: \(pos)")
+        return pos
     }
 
     // ---- presets ----
@@ -570,7 +583,7 @@ extension OBDEngine {
                 let resp = self.udsSend("22" + hex, timeout: 4.0)
                 if resp.hasPrefix("POS 62") {
                     hits += 1
-                    self.udsLog("DID \(hex) → \(resp)")
+                    self.appendUDSLog("DID \(hex) → \(resp)")
                 }
             }
             DispatchQueue.main.async {
@@ -885,7 +898,7 @@ struct WorkshopView: View {
                 Text("UDS log")
                     .font(.system(size: 11, weight: .heavy, design: .monospaced))
                     .foregroundColor(.white.opacity(0.6))
-                ForEach(engine.udsLog.suffix(40).reversed()) { e in
+                ForEach(Array(engine.udsLog.suffix(40).reversed())) { e in
                     HStack {
                         Text(e.ts).font(.system(size: 9, design: .monospaced)).foregroundColor(.white.opacity(0.5))
                         Text(e.text).font(.system(size: 10, design: .monospaced)).foregroundColor(e.isTx ? .cyan : .white.opacity(0.85))

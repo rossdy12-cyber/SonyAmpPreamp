@@ -11,9 +11,14 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: dukepulse-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   build-dukepulse:
-    runs-on: macos-13
+    runs-on: macos-latest
+    timeout-minutes: 60
     steps:
       - name: Checkout Source
         uses: actions/checkout@v4
@@ -21,6 +26,7 @@ jobs:
       - name: Generate Xcode Project & Build DukePulse (Unsigned)
         working-directory: DukePulse
         run: |
+          set -euo pipefail
           if ! command -v xcodegen &> /dev/null; then
             brew install xcodegen
           fi
@@ -38,9 +44,11 @@ jobs:
       - name: Package Payload into DukePulse.ipa
         working-directory: DukePulse
         run: |
-          mkdir -p out/Payload
+          set -euo pipefail
+          rm -rf out && mkdir -p out/Payload
           cp -R "build/Release-iphoneos/DukePulse.app" out/Payload/
           cd out && zip -r9 DukePulse.ipa Payload
+          rm -rf Payload
 
       - name: Upload DukePulse IPA Artifact
         uses: actions/upload-artifact@v4
@@ -48,3 +56,19 @@ jobs:
           name: DukePulse-ipa
           path: DukePulse/out/DukePulse.ipa
           if-no-files-found: error
+
+      - name: Publish IPA to store-upload release (NAS relay signs + publishes)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        working-directory: DukePulse
+        run: |
+          set -euo pipefail
+          VERSION=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' build/Release-iphoneos/DukePulse.app/Info.plist)
+          IPA="DukePulse__com.ross.dukepulse__${VERSION}.ipa"
+          cp out/DukePulse.ipa "out/${IPA}"
+          TAG="store-upload"
+          if ! gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --title "Store Upload" --notes "Unsigned IPAs for the NAS relay to sign and publish"
+          fi
+          gh release upload "$TAG" "out/${IPA}" --repo "$GITHUB_REPOSITORY" --clobber
+          echo "RELEASED: ${IPA} - the NAS relay will sign and publish it."

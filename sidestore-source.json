@@ -14,6 +14,14 @@
       "iconURL": "https://navidrome.nas-server.co.uk/sidestore/AppIcon.png",
       "versions": [
         {
+          "version": "2.4.185",
+          "date": "2026-12-02",
+          "localizedDescription": "v2.4.185: Merge remote-tracking branch 'github/main'",
+          "downloadURL": "https://github.com/rossdy12-cyber/SonyAmpPreamp/releases/download/v2.4.185/SonyAmpPreamp.ipa",
+          "size": 668204,
+          "minOSVersion": "16.0"
+        },
+        {
           "version": "2.4.184",
           "date": "2026-12-02",
           "localizedDescription": "v2.4.184: DukePulse 1.2.1: fix UDS Workshop compile/ISO-TP bugs, restore build-and-publish.sh, upgrade workflow to macos-latest",

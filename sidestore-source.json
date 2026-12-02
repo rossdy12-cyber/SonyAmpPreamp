@@ -14,6 +14,14 @@
       "iconURL": "https://navidrome.nas-server.co.uk/sidestore/AppIcon.png",
       "versions": [
         {
+          "version": "2.4.186",
+          "date": "2026-12-02",
+          "localizedDescription": "v2.4.186: Suppress Warden ASUS WOL SSH TTY notice",
+          "downloadURL": "https://github.com/rossdy12-cyber/SonyAmpPreamp/releases/download/v2.4.186/SonyAmpPreamp.ipa",
+          "size": 668203,
+          "minOSVersion": "16.0"
+        },
+        {
           "version": "2.4.185",
           "date": "2026-12-02",
           "localizedDescription": "v2.4.185: Merge remote-tracking branch 'github/main'",

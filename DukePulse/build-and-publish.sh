@@ -3,7 +3,7 @@ set -uo pipefail
 
 STORE_URL="https://navidrome.nas-server.co.uk"
 TOKEN="${SIDESTORE_UPLOAD_TOKEN:?set SIDESTORE_UPLOAD_TOKEN}"
-VERSION="1.2.2"
+VERSION="1.2.3"
 BUNDLE_ID="com.ross.dukepulse"
 APP_NAME="DukePulse"
 DISPLAY_NAME="DukePulse"

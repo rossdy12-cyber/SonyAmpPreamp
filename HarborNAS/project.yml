@@ -1,0 +1,35 @@
+name: HarborNAS
+options:
+  bundleIdPrefix: com.ross
+  deploymentTarget:
+    iOS: "16.0"
+  createIntermediateGroups: true
+
+settings:
+  base:
+    SWIFT_VERSION: "5.9"
+    SWIFT_STRICT_CONCURRENCY: minimal
+    MARKETING_VERSION: "1.0.0"
+    CURRENT_PROJECT_VERSION: "1"
+
+targets:
+  HarborNAS:
+    type: application
+    platform: iOS
+    sources:
+      - path: HarborNAS
+        excludes:
+          - Info.plist
+    settings:
+      base:
+        INFOPLIST_FILE: HarborNAS/Info.plist
+        PRODUCT_NAME: Harbor
+        PRODUCT_BUNDLE_IDENTIFIER: com.ross.harbornas
+        TARGETED_DEVICE_FAMILY: "1,2"
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        GENERATE_INFOPLIST_FILE: NO
+        CODE_SIGN_STYLE: Manual
+        CODE_SIGN_IDENTITY: ""
+        CODE_SIGNING_REQUIRED: "NO"
+        CODE_SIGNING_ALLOWED: "NO"
+        DEVELOPMENT_TEAM: ""

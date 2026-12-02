@@ -228,7 +228,39 @@ final class WardenStore: NSObject, ObservableObject {
     }
 
     private func bridgeExec(host: String, port: Int, command: String, timeout: Int = 8) async -> (Bool, String) {
-        await httpPostJSON("http://\(host):\(port)/api/antigravity/exec", json: ["command": command, "timeout": timeout])
+        guard let url = URL(string: "http://\(host):\(port)/api/antigravity/exec") else { return (false, "Bad bridge URL") }
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.timeoutInterval = TimeInterval(timeout + 2)
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try? JSONSerialization.data(withJSONObject: ["command": command, "timeout": timeout])
+        do {
+            let (data, response) = try await URLSession.shared.data(for: request)
+            guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
+                return (false, "WOL bridge HTTP error")
+            }
+            guard let result = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+                return (false, "Invalid WOL bridge response")
+            }
+            let exitCode = result["code"] as? Int
+            let commandOK = (result["ok"] as? Bool) == true && exitCode == 0
+            let output = [result["stdout"] as? String, result["stderr"] as? String]
+                .compactMap { $0 }
+                .filter { !$0.isEmpty }
+                .joined(separator: " · ")
+            let detail = output.isEmpty ? (commandOK ? "Command completed." : "Bridge command failed (exit \(exitCode ?? -1)).") : String(output.prefix(200))
+            return (commandOK, detail)
+        } catch {
+            return (false, error.localizedDescription)
+        }
+    }
+
+    private func makeASUSWakeCommand(for target: PCTarget) -> String? {
+        let octets = target.macAddress.split(whereSeparator: { $0 == ":" || $0 == "-" }).compactMap { UInt8($0, radix: 16) }
+        guard octets.count == 6 else { return nil }
+        let normalizedMAC = octets.map { String(format: "%02X", $0) }.joined(separator: ":")
+        guard normalizedMAC == "B8:FB:B3:C6:0E:7D" else { return nil }
+        return "ssh -i /mnt/.ix-apps/app_configs/deepai-agent/data/bridge/warden-asus-wol/id_ed25519 -p 26 -o BatchMode=yes -o IdentitiesOnly=yes -o ConnectTimeout=5 -o StrictHostKeyChecking=yes -o UserKnownHostsFile=/mnt/.ix-apps/app_configs/deepai-agent/data/bridge/warden-asus-wol/known_hosts admin@192.168.0.116"
     }
 
     // MARK: - Actions
@@ -259,40 +291,14 @@ final class WardenStore: NSObject, ObservableObject {
     func wake(_ target: PCTarget) async {
         isBusy = true
         defer { isBusy = false }
-        var messages: [String] = []
 
-        // Explicit wake URL
-        if !target.wakeURL.isEmpty {
-            let (ok, body) = await httpGet(target.wakeURL, timeout: 6)
-            messages.append(ok ? "Wake URL OK" : "Wake URL: \(body)")
+        guard !target.wolBridgeHost.isEmpty,
+              let command = makeASUSWakeCommand(for: target) else {
+            record(target, action: "Wake", detail: "ASUS remote WOL is configured only for Aether-PC and requires its confirmed MAC and bridge.", ok: false)
+            return
         }
-
-        // Platform-specific bridge wake endpoints (DeskSwitch-compatible)
-        if target.platform == .windows {
-            let (ok1, _) = await httpGet("http://\(target.host):9095/wake", timeout: 4)
-            if ok1 { messages.append("9095/wake OK") }
-            let (ok2, _) = await httpGet("http://\(target.host):\(target.bridgePort)/api/power/wake", timeout: 4)
-            if ok2 { messages.append("power/wake OK") }
-        } else {
-            let (ok, _) = await bridgeExec(host: target.host, port: target.bridgePort, command: "loginctl unlock-sessions; DISPLAY=:0 xset dpms force on 2>/dev/null; kscreen-doctor --dpms on 2>/dev/null; qdbus org.freedesktop.ScreenSaver /ScreenSaver SetActive false 2>/dev/null", timeout: 6)
-            if ok { messages.append("Linux wake cmd OK") }
-        }
-
-        // WOL via bridge agent (TrueNAS always-on)
-        if !target.wolBridgeHost.isEmpty {
-            var wolCmd = "echo 'Wake requested for \(target.name) (\(target.host))'"
-            if !target.macAddress.trimmingCharacters(in: .whitespaces).isEmpty {
-                let mac = target.macAddress.trimmingCharacters(in: .whitespaces)
-                wolCmd = "python3 -c \"import socket,binascii;mac=binascii.unhexlify('\(mac.replacingOccurrences(of: ":", with: "").replacingOccurrences(of: "-", with: ""))');s=socket.socket(socket.AF_INET,socket.SOCK_DGRAM);s.setsockopt(socket.SOL_SOCKET,socket.SO_BROADCAST,1);s.sendto(b'\\xff'*6+mac*16,('<broadcast>',9));print('WOL sent')\" 2>&1 || wakeonlan \(mac) 2>&1 || etherwake \(mac) 2>&1; echo 'WOL dispatched for \(target.name)'"
-            } else {
-                wolCmd = "ping -c 1 -W 2 \(target.host) >/dev/null 2>&1 && echo '\(target.host) already awake' || echo 'No MAC set; ping dispatched from bridge to \(target.host)'"
-            }
-            let (ok, out) = await bridgeExec(host: target.wolBridgeHost, port: target.wolBridgePort, command: wolCmd, timeout: 8)
-            messages.append(ok ? "Bridge: \(out)" : "Bridge: \(out)")
-        }
-
-        let detail = messages.isEmpty ? "Wake sent." : messages.joined(separator: " · ")
-        record(target, action: "Wake", detail: detail, ok: true)
+        let (ok, output) = await bridgeExec(host: target.wolBridgeHost, port: target.wolBridgePort, command: command, timeout: 8)
+        record(target, action: "Wake", detail: ok ? "ASUS sent the Aether-PC magic packet. \(output)" : "ASUS WOL failed: \(output)", ok: ok)
     }
 
     func unlock(_ target: PCTarget) async {
@@ -736,6 +742,9 @@ struct TargetEditorView: View {
                     SecureField("Unlock Secret / PIN", text: $target.unlockSecret)
                 }
                 Section("WOL / Always-on Bridge") {
+                    Text("Home-PC Wake uses the restricted ASUS router command through the always-on bridge.")
+                        .font(.footnote)
+                        .foregroundColor(WardenTheme.muted)
                     TextField("Bridge Host (e.g. TrueNAS)", text: $target.wolBridgeHost)
                         .textInputAutocapitalization(.never).autocorrectionDisabled()
                     TextField("Bridge Port", value: $target.wolBridgePort, format: .number)
@@ -811,7 +820,7 @@ struct SettingsView: View {
                         Label("Windows: /api/power/unlock?pin=...", systemImage: "desktopcomputer")
                         Label("Windows wake: /wake on port 9095", systemImage: "bolt.fill")
                         Label("Linux: loginctl unlock-session via bridge exec", systemImage: "terminal.fill")
-                        Label("WOL/Bridge: TrueNAS agent exec on port 9092", systemImage: "antenna.radiowaves.left.and.right")
+                        Label("Wake: restricted ASUS router key via TrueNAS bridge", systemImage: "antenna.radiowaves.left.and.right")
                     }
                     Section("Watch") {
                         Text("Install the Warden watch app from the iPhone Watch app after installing Warden. The watch uses the saved PC targets and can send unlock/wake/lock commands over the network.")

@@ -14,6 +14,198 @@
       "iconURL": "https://navidrome.nas-server.co.uk/sidestore/AppIcon.png",
       "versions": [
         {
+          "version": "2.4.183",
+          "date": "2026-12-01",
+          "localizedDescription": "v2.4.183: Use restricted ASUS WOL key from Warden",
+          "downloadURL": "https://github.com/rossdy12-cyber/SonyAmpPreamp/releases/download/v2.4.183/SonyAmpPreamp.ipa",
+          "size": 668203,
+          "minOSVersion": "16.0"
+        },
+        {
+          "version": "2.4.182",
+          "date": "2026-12-01",
+          "localizedDescription": "v2.4.182: Route Warden wake through restricted ASUS WOL key",
+          "downloadURL": "https://github.com/rossdy12-cyber/SonyAmpPreamp/releases/download/v2.4.182/SonyAmpPreamp.ipa",
+          "size": 668203,
+          "minOSVersion": "16.0"
+        },
+        {
+          "version": "2.4.181",
+          "date": "2026-12-01",
+          "localizedDescription": "v2.4.181: HarborNAS: rename background color constant to harborBackground to avoid SwiftUI View.background shadowing",
+          "downloadURL": "https://github.com/rossdy12-cyber/SonyAmpPreamp/releases/download/v2.4.181/SonyAmpPreamp.ipa",
+          "size": 668204,
+          "minOSVersion": "16.0"
+        },
+        {
+          "version": "2.4.180",
+          "date": "2026-12-01",
+          "localizedDescription": "v2.4.180: Add HarborNAS iOS app v1.0.0 with AppIcon and GitHub Actions IPA build workflow",
+          "downloadURL": "https://github.com/rossdy12-cyber/SonyAmpPreamp/releases/download/v2.4.180/SonyAmpPreamp.ipa",
+          "size": 668203,
+          "minOSVersion": "16.0"
+        },
+        {
+          "version": "2.4.179",
+          "date": "2026-11-30",
+          "localizedDescription": "v2.4.179: Golem 1.0.6: long stream timeout, keep-alive handling",
+          "downloadURL": "https://github.com/rossdy12-cyber/SonyAmpPreamp/releases/download/v2.4.179/SonyAmpPreamp.ipa",
+          "size": 668204,
+          "minOSVersion": "16.0"
+        },
+        {
+          "version": "2.4.178",
+          "date": "2026-11-30",
+          "localizedDescription": "v2.4.178: Golem 1.0.4: 720x1560 touch map",
+          "downloadURL": "https://github.com/rossdy12-cyber/SonyAmpPreamp/releases/download/v2.4.178/SonyAmpPreamp.ipa",
+          "size": 668203,
+          "minOSVersion": "16.0"
+        },
+        {
+          "version": "2.4.177",
+          "date": "2026-11-30",
+          "localizedDescription": "v2.4.177: Golem 1.0.3: touch mapping for 1080x2340",
+          "downloadURL": "https://github.com/rossdy12-cyber/SonyAmpPreamp/releases/download/v2.4.177/SonyAmpPreamp.ipa",
+          "size": 668204,
+          "minOSVersion": "16.0"
+        },
+        {
+          "version": "2.4.176",
+          "date": "2026-11-30",
+          "localizedDescription": "v2.4.176: Golem 1.0.2: flush before enqueue, size layer on layout",
+          "downloadURL": "https://github.com/rossdy12-cyber/SonyAmpPreamp/releases/download/v2.4.176/SonyAmpPreamp.ipa",
+          "size": 668203,
+          "minOSVersion": "16.0"
+        },
+        {
+          "version": "2.4.175",
+          "date": "2026-11-30",
+          "localizedDescription": "v2.4.175: Golem 1.0.1: fix UIKit import and sample attachments",
+          "downloadURL": "https://github.com/rossdy12-cyber/SonyAmpPreamp/releases/download/v2.4.175/SonyAmpPreamp.ipa",
+          "size": 668204,
+          "minOSVersion": "16.0"
+        },
+        {
+          "version": "2.4.174",
+          "date": "2026-11-30",
+          "localizedDescription": "v2.4.174: Golem 1.0.0: Android 16 streamed to the iPhone",
+          "downloadURL": "https://github.com/rossdy12-cyber/SonyAmpPreamp/releases/download/v2.4.174/SonyAmpPreamp.ipa",
+          "size": 668204,
+          "minOSVersion": "16.0"
+        },
+        {
+          "version": "2.4.173",
+          "date": "2026-11-29",
+          "localizedDescription": "v2.4.173: Add Crimson Keys vampire red iPhone keyboard",
+          "downloadURL": "https://github.com/rossdy12-cyber/SonyAmpPreamp/releases/download/v2.4.173/SonyAmpPreamp.ipa",
+          "size": 668204,
+          "minOSVersion": "16.0"
+        },
+        {
+          "version": "2.4.172",
+          "date": "2026-11-29",
+          "localizedDescription": "v2.4.172: Herald v1.0.3: fix optional typing in URL migration",
+          "downloadURL": "https://github.com/rossdy12-cyber/SonyAmpPreamp/releases/download/v2.4.172/SonyAmpPreamp.ipa",
+          "size": 668203,
+          "minOSVersion": "16.0"
+        },
+        {
+          "version": "2.4.171",
+          "date": "2026-11-29",
+          "localizedDescription": "v2.4.171: Herald v1.0.3: auto-migrate stale saved mesh URLs to the renumbered scheme",
+          "downloadURL": "https://github.com/rossdy12-cyber/SonyAmpPreamp/releases/download/v2.4.171/SonyAmpPreamp.ipa",
+          "size": 668203,
+          "minOSVersion": "16.0"
+        },
+        {
+          "version": "2.4.170",
+          "date": "2026-11-29",
+          "localizedDescription": "v2.4.170: Companion 1.6.0: Face ID gate on unlock + PC selector (AETHER/WORK) in PC POWER tab",
+          "downloadURL": "https://github.com/rossdy12-cyber/SonyAmpPreamp/releases/download/v2.4.170/SonyAmpPreamp.ipa",
+          "size": 668204,
+          "minOSVersion": "16.0"
+        },
+        {
+          "version": "2.4.169",
+          "date": "2026-11-29",
+          "localizedDescription": "v2.4.169: StarkStore app build 13 (the earlier bump was lost in a single-commit cherry-pick)",
+          "downloadURL": "https://github.com/rossdy12-cyber/SonyAmpPreamp/releases/download/v2.4.169/SonyAmpPreamp.ipa",
+          "size": 668204,
+          "minOSVersion": "16.0"
+        },
+        {
+          "version": "2.4.168",
+          "date": "2026-11-29",
+          "localizedDescription": "v2.4.168: StarkStore widget CFBundleVersion aligned to 13",
+          "downloadURL": "https://github.com/rossdy12-cyber/SonyAmpPreamp/releases/download/v2.4.168/SonyAmpPreamp.ipa",
+          "size": 668203,
+          "minOSVersion": "16.0"
+        },
+        {
+          "version": "2.4.167",
+          "date": "2026-11-29",
+          "localizedDescription": "v2.4.167: StarkStoreWidget: Codable conformance for the cached feed",
+          "downloadURL": "https://github.com/rossdy12-cyber/SonyAmpPreamp/releases/download/v2.4.167/SonyAmpPreamp.ipa",
+          "size": 668203,
+          "minOSVersion": "16.0"
+        },
+        {
+          "version": "2.4.166",
+          "date": "2026-11-29",
+          "localizedDescription": "v2.4.166: Stark Store v2.1.0 b13: instant widget refresh \u2014 interactive refresh button on the widget, WidgetCenter reload on push receipt and after app sync",
+          "downloadURL": "https://github.com/rossdy12-cyber/SonyAmpPreamp/releases/download/v2.4.166/SonyAmpPreamp.ipa",
+          "size": 668203,
+          "minOSVersion": "16.0"
+        },
+        {
+          "version": "2.4.165",
+          "date": "2026-11-29",
+          "localizedDescription": "v2.4.165: RGBRemoteView: qualify compactMap closure return type",
+          "downloadURL": "https://github.com/rossdy12-cyber/SonyAmpPreamp/releases/download/v2.4.165/SonyAmpPreamp.ipa",
+          "size": 668203,
+          "minOSVersion": "16.0"
+        },
+        {
+          "version": "2.4.164",
+          "date": "2026-11-29",
+          "localizedDescription": "v2.4.164: RGBRemoteView: fix Swift nested-type scoping (Zone \u2192 RGBDevice.ZoneInfo)",
+          "downloadURL": "https://github.com/rossdy12-cyber/SonyAmpPreamp/releases/download/v2.4.164/SonyAmpPreamp.ipa",
+          "size": 668203,
+          "minOSVersion": "16.0"
+        },
+        {
+          "version": "2.4.163",
+          "date": "2026-11-29",
+          "localizedDescription": "v2.4.163: JarvisCompanion 1.4.0: RGB FORGE remote tab \u2014 colors, effects, presets, devices, CGM link from the iPhone",
+          "downloadURL": "https://github.com/rossdy12-cyber/SonyAmpPreamp/releases/download/v2.4.163/SonyAmpPreamp.ipa",
+          "size": 668203,
+          "minOSVersion": "16.0"
+        },
+        {
+          "version": "2.4.162",
+          "date": "2026-11-29",
+          "localizedDescription": "v2.4.162: StarkStoreWidget: add @main WidgetBundle entry point (extension had none \u2014 iOS never registered it in the gallery)",
+          "downloadURL": "https://github.com/rossdy12-cyber/SonyAmpPreamp/releases/download/v2.4.162/SonyAmpPreamp.ipa",
+          "size": 668202,
+          "minOSVersion": "16.0"
+        },
+        {
+          "version": "2.4.161",
+          "date": "2026-11-29",
+          "localizedDescription": "v2.4.161: StarkStore workflow: add release-relay publish step (predates the relay \u2014 the store never saw new StarkStore builds)",
+          "downloadURL": "https://github.com/rossdy12-cyber/SonyAmpPreamp/releases/download/v2.4.161/SonyAmpPreamp.ipa",
+          "size": 668203,
+          "minOSVersion": "16.0"
+        },
+        {
+          "version": "2.4.160",
+          "date": "2026-11-29",
+          "localizedDescription": "v2.4.160: StarkStoreWidget: bundle id must be prefixed with the parent app id (app.starkstore.client.widget)",
+          "downloadURL": "https://github.com/rossdy12-cyber/SonyAmpPreamp/releases/download/v2.4.160/SonyAmpPreamp.ipa",
+          "size": 668203,
+          "minOSVersion": "16.0"
+        },
+        {
           "version": "2.4.159",
           "date": "2026-11-29",
           "localizedDescription": "v2.4.159: StarkStoreWidget: missing AppIntents import",

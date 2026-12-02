@@ -1,0 +1,48 @@
+name: Build HarborNAS IPA
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main ]
+    paths:
+      - 'HarborNAS/**'
+      - '.github/workflows/build-harbornas.yml'
+
+jobs:
+  build:
+    runs-on: macos-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install XcodeGen
+        run: |
+          which xcodegen || brew install xcodegen
+
+      - name: Generate & Build HarborNAS (iOS)
+        working-directory: HarborNAS
+        run: |
+          xcodegen generate
+          xcodebuild \
+            -project HarborNAS.xcodeproj \
+            -scheme HarborNAS \
+            -configuration Release \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build \
+            CODE_SIGN_IDENTITY="" \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGNING_ALLOWED=NO \
+            DEVELOPMENT_TEAM="" \
+            build
+          mkdir -p out/Payload
+          cp -R build/Build/Products/Release-iphoneos/Harbor.app out/Payload/
+          cd out
+          zip -qry HarborNAS.ipa Payload
+          ls -lh HarborNAS.ipa
+
+      - name: Upload Unsigned HarborNAS IPA Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: HarborNAS-ipa
+          path: HarborNAS/out/HarborNAS.ipa
+          retention-days: 14

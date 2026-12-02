@@ -8,6 +8,15 @@ on:
       - 'README.md'
       - 'WidgetPack/**'
       - 'GlucoPulse/**'
+      - 'CrimsonKeys/**'
+      - '.github/workflows/build-crimsonkeys.yml'
+      - 'codemagic.yaml'
+      - 'CrimsonKeys/**'
+      - '.github/workflows/build-crimsonkeys.yml'
+      - 'codemagic.yaml'
+      - 'CrimsonKeys/**'
+      - '.github/workflows/build-crimsonkeys.yml'
+      - 'codemagic.yaml'
   workflow_dispatch:
 
 permissions:

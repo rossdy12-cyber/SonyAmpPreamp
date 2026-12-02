@@ -258,6 +258,16 @@ struct ContentView: View {
             .tabItem {
                 Label("DEEPAI", systemImage: "bubble.left.and.text.bubble.right")
             }
+
+        RGBRemoteView()
+            .tabItem {
+                Label("RGB", systemImage: "lightbulb.max.fill")
+            }
+
+        PCPowerView()
+            .tabItem {
+                Label("PC", systemImage: "desktopcomputer.and.arrow.down")
+            }
         }
         .accentColor(crimson)
     }

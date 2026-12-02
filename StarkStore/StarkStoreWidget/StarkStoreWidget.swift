@@ -2,6 +2,24 @@ import WidgetKit
 import SwiftUI
 import AppIntents
 
+// MARK: - Interactive refresh (tap the droplet on the widget)
+
+struct RefreshStoreUpdatesIntent: AppIntent {
+    static var title: LocalizedStringResource = "Refresh Store Updates"
+
+    func perform() async throws -> some IntentResult {
+        // fetch fresh and cache it; the reload then renders the cache
+        let key = UserDefaults.standard.string(forKey: "ssw.key") ?? ""
+        let server = UserDefaults.standard.string(forKey: "ssw.server") ?? "http://100.85.127.42:18998"
+        let feed = await StoreUpdatesFetcher.fetch(server: server, key: key)
+        if let data = try? JSONEncoder().encode(feed) {
+            UserDefaults.standard.set(data, forKey: "ssw.cachedFeed")
+        }
+        WidgetCenter.shared.reloadTimelines(ofKind: "StarkStoreUpdates")
+        return .result()
+    }
+}
+
 // ============================================================
 //  STARK STORE — Home-screen update herald.
 //  Shows every installed app that has a newer version waiting
@@ -10,7 +28,7 @@ import AppIntents
 //  Configure once: paste your store key in the widget settings.
 // ============================================================
 
-struct StoreUpdateEntry: Identifiable {
+struct StoreUpdateEntry: Identifiable, Codable {
     let id: String
     let name: String
     let latest: String
@@ -18,7 +36,7 @@ struct StoreUpdateEntry: Identifiable {
     let otaURL: URL?
 }
 
-struct UpdatesFeed {
+struct UpdatesFeed: Codable {
     var updates: [StoreUpdateEntry]
     var fetched: Date
 
@@ -94,6 +112,18 @@ struct StoreUpdatesProvider: AppIntentTimelineProvider {
     }
 
     func timeline(for configuration: StoreUpdatesConfigIntent, in context: Context) async -> Timeline<StoreUpdatesEntry> {
+        // remember the config for the refresh intent's own defaults
+        UserDefaults.standard.set(configuration.storeKey, forKey: "ssw.key")
+        UserDefaults.standard.set(configuration.server, forKey: "ssw.server")
+        // a freshly-cached feed (written by the refresh intent) wins if it's younger than 2 min
+        let d = UserDefaults.standard
+        if let data = d.data(forKey: "ssw.cachedFeed"),
+           let cached = try? JSONDecoder().decode(UpdatesFeed.self, from: data),
+           Date().timeIntervalSince(cached.fetched) < 120 {
+            d.removeObject(forKey: "ssw.cachedFeed")
+            let entry = StoreUpdatesEntry(date: Date(), feed: cached, keyMissing: configuration.storeKey.isEmpty)
+            return Timeline(entries: [entry], policy: .after(Date(timeIntervalSinceNow: 15 * 60)))
+        }
         let feed = await StoreUpdatesFetcher.fetch(server: configuration.server, key: configuration.storeKey)
         let entry = StoreUpdatesEntry(date: Date(), feed: feed, keyMissing: configuration.storeKey.isEmpty)
         return Timeline(entries: [entry], policy: .after(Date(timeIntervalSinceNow: 15 * 60)))
@@ -153,6 +183,11 @@ struct StoreUpdatesWidgetView: View {
                 .font(.system(size: 10, weight: .heavy, design: .monospaced))
                 .foregroundColor(Color(red: 0.94, green: 0.89, blue: 0.88))
             Spacer()
+            Button(intent: RefreshStoreUpdatesIntent()) {
+                Image(systemName: "arrow.clockwise.circle.fill")
+                    .font(.system(size: 14))
+                    .foregroundColor(Color(red: 0.83, green: 0.09, blue: 0.23))
+            }
             if !entry.feed.updates.isEmpty {
                 Text("\(entry.feed.updates.count)")
                     .font(.system(size: 12, weight: .heavy, design: .monospaced))
@@ -212,7 +247,7 @@ extension View {
 
 // MARK: - Widget declaration
 
-struct StarkStoreWidget: Widget {
+struct StarkStoreUpdatesWidget: Widget {
     var body: some WidgetConfiguration {
         AppIntentConfiguration(
             kind: "StarkStoreUpdates",
@@ -224,5 +259,12 @@ struct StarkStoreWidget: Widget {
         .configurationDisplayName("Stark Store Updates")
         .description("Installed apps with updates waiting — tap to install.")
         .supportedFamilies([.systemSmall, .systemMedium])
+    }
+}
+
+@main
+struct StarkStoreWidgetBundle: WidgetBundle {
+    var body: some Widget {
+        StarkStoreUpdatesWidget()
     }
 }

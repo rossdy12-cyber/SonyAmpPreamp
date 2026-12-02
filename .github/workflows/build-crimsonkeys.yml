@@ -1,0 +1,81 @@
+name: Build Crimson Keys iPhone Keyboard IPA
+
+on:
+  push:
+    branches: [ main, master ]
+    paths:
+      - 'CrimsonKeys/**'
+      - '.github/workflows/build-crimsonkeys.yml'
+      - 'codemagic.yaml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-crimsonkeys:
+    runs-on: macos-15
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+
+      - name: Generate project and build unsigned iOS app + keyboard extension
+        working-directory: CrimsonKeys
+        run: |
+          brew install xcodegen
+          xcodegen generate
+          xcodebuild clean build \
+            -project CrimsonKeys.xcodeproj \
+            -target CrimsonKeys \
+            -configuration Release \
+            -sdk iphoneos \
+            SYMROOT="$PWD/build" \
+            CODE_SIGN_IDENTITY="" \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGNING_ALLOWED=NO
+
+      - name: Package and verify host app and keyboard extension
+        working-directory: CrimsonKeys
+        run: |
+          test -d build/Release-iphoneos/CrimsonKeys.app/PlugIns/CrimsonKeysKeyboard.appex
+          mkdir -p out/Payload
+          cp -R build/Release-iphoneos/CrimsonKeys.app out/Payload/
+          cd out && zip -qry CrimsonKeys-unsigned.ipa Payload
+          python3 - <<'PY'
+          import plistlib, zipfile
+          with zipfile.ZipFile('CrimsonKeys-unsigned.ipa') as z:
+              app = 'Payload/CrimsonKeys.app/'
+              main = plistlib.loads(z.read(app + 'Info.plist'))
+              ext_path = app + 'PlugIns/CrimsonKeysKeyboard.appex/'
+              ext = plistlib.loads(z.read(ext_path + 'Info.plist'))
+              assert main['CFBundleIdentifier'] == 'com.ross.crimsonkeys'
+              assert ext['CFBundleIdentifier'] == 'com.ross.crimsonkeys.keyboard'
+              assert main['CFBundleShortVersionString'] == ext['CFBundleShortVersionString'] == '1.0.6'
+              assert main['CFBundleVersion'] == ext['CFBundleVersion'] == '7'
+              attrs = ext['NSExtension']['NSExtensionAttributes']
+              assert ext['NSExtension']['NSExtensionPointIdentifier'] == 'com.apple.keyboard-service'
+              assert attrs['RequestsOpenAccess'] is False
+              executable = ext['CFBundleExecutable']
+              assert ext_path + executable in z.namelist()
+              keyboard_controller = z.read(ext_path + executable)
+              assert len(keyboard_controller) > 12000
+              print('Verified: Crimson Keys app, matching versions, embedded keyboard service and compiled extension controller.')
+          PY
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: CrimsonKeys-unsigned-ipa
+          path: CrimsonKeys/out/CrimsonKeys-unsigned.ipa
+          if-no-files-found: error
+
+      - name: Publish to Stark Store signing relay
+        if: github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ASSET='Crimson_Keys__com.ross.crimsonkeys__1.0.6.ipa'
+          cp CrimsonKeys/out/CrimsonKeys-unsigned.ipa "$ASSET"
+          gh release view store-upload --repo rossdy12-cyber/SonyAmpPreamp >/dev/null 2>&1 || \
+            gh release create store-upload --repo rossdy12-cyber/SonyAmpPreamp --title 'Stark Store upload relay' --notes 'Unsigned IPAs for the NAS relay to sign and publish'
+          gh release upload store-upload "$ASSET" --repo rossdy12-cyber/SonyAmpPreamp --clobber
+          echo "Released $ASSET to the existing signing relay."

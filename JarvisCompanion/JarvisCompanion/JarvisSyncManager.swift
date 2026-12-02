@@ -36,9 +36,10 @@ final class JarvisSyncManager: ObservableObject {
     @Published var aetherOnline: Bool = false
     @Published var gamingOnline: Bool = false
 
+    // Tailnet renumbered 2026-11-29 — IPs updated to the 100.64.0.x scheme
     let aetherLan = "http://192.168.0.185:7777"
-    let aetherTailscale = "http://100.76.215.23:7777"
-    let gamingTailscale = "http://100.102.4.54:7777"
+    let aetherTailscale = "http://100.64.0.8:7777"
+    let gamingTailscale = "http://100.64.0.3:7777"
 
     // DeepAI Code bridge (MK-VII tab 09 agent on the PC)
     @Published var deepAiMessages: [DeepAiMessage] = []

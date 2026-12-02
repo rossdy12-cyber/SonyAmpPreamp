@@ -1,0 +1,88 @@
+name: CrimsonKeys
+options:
+  bundleIdPrefix: com.ross
+  deploymentTarget:
+    iOS: "16.0"
+  xcodeVersion: "16.0"
+  createIntermediateGroups: true
+
+settings:
+  base:
+    SWIFT_VERSION: "5.9"
+    TARGETED_DEVICE_FAMILY: "1"
+    SUPPORTS_MACCATALYST: NO
+    CODE_SIGNING_ALLOWED: NO
+    CODE_SIGNING_REQUIRED: NO
+    CODE_SIGN_IDENTITY: ""
+    DEVELOPMENT_TEAM: ""
+    MARKETING_VERSION: "1.0.6"
+    CURRENT_PROJECT_VERSION: "7"
+
+targets:
+  CrimsonKeys:
+    type: application
+    platform: iOS
+    deploymentTarget: "16.0"
+    sources:
+      - path: CrimsonKeys
+        excludes:
+          - "**/*.md"
+          - "Info.plist"
+    dependencies:
+      - target: CrimsonKeysKeyboard
+        embed: true
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.ross.crimsonkeys
+        PRODUCT_NAME: CrimsonKeys
+        INFOPLIST_FILE: CrimsonKeys/Info.plist
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+        INFOPLIST_KEY_CFBundleDisplayName: "Crimson Keys"
+        INFOPLIST_KEY_CFBundleShortVersionString: "1.0.6"
+        INFOPLIST_KEY_CFBundleVersion: "7"
+        INFOPLIST_KEY_UILaunchScreen_Generation: YES
+        INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES
+    info:
+      path: CrimsonKeys/Info.plist
+      properties:
+        CFBundleDisplayName: "Crimson Keys"
+        CFBundleShortVersionString: "1.0.6"
+        CFBundleVersion: "7"
+        UILaunchScreen: {}
+        UIUserInterfaceStyle: Dark
+        ITSAppUsesNonExemptEncryption: false
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+
+  CrimsonKeysKeyboard:
+    type: app-extension
+    platform: iOS
+    deploymentTarget: "16.0"
+    sources:
+      - path: KeyboardExtension
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.ross.crimsonkeys.keyboard
+        PRODUCT_NAME: CrimsonKeysKeyboard
+        TARGETED_DEVICE_FAMILY: "1"
+        SKIP_INSTALL: YES
+        APPLICATION_EXTENSION_API_ONLY: YES
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_CFBundleDisplayName: "Crimson Keys"
+        INFOPLIST_KEY_CFBundleShortVersionString: "1.0.6"
+        INFOPLIST_KEY_CFBundleVersion: "7"
+    info:
+      path: KeyboardExtension/Info.plist
+      properties:
+        CFBundleDisplayName: "Crimson Keys"
+        CFBundleShortVersionString: "1.0.6"
+        CFBundleVersion: "7"
+        NSExtension:
+          NSExtensionAttributes:
+            IsASCIICapable: true
+            PrefersRightToLeft: false
+            PrimaryLanguage: en-US
+            RequestsOpenAccess: false
+          NSExtensionPointIdentifier: com.apple.keyboard-service
+          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).KeyboardViewController

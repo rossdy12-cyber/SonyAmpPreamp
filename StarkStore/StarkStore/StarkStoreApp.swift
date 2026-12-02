@@ -2,6 +2,7 @@ import SwiftUI
 import UIKit
 import BackgroundTasks
 import UserNotifications
+import WidgetKit
 
 // MARK: - Models
 
@@ -464,6 +465,17 @@ final class StarkStoreAppDelegate: NSObject, UIApplicationDelegate, UNUserNotifi
         return true
     }
 
+    // A push wakes the app in the background — refresh the home-screen widget
+    // instantly instead of waiting for iOS's lazy timeline policy.
+    func application(
+        _ application: UIApplication,
+        didReceiveRemoteNotification userInfo: [AnyHashable: Any]
+    ) async -> UIBackgroundFetchResult {
+        WidgetCenter.shared.reloadTimelines(ofKind: "StarkStoreUpdates")
+        UpdateEngine.shared.publishInstalledState()
+        return .newData
+    }
+
     /// Called once we have a store key (launch or after login).
     static func registerPushIfNeeded() {
         guard UserDefaults.standard.string(forKey: "starkstore.key") != nil else { return }
@@ -507,12 +519,13 @@ final class StarkStoreAppDelegate: NSObject, UIApplicationDelegate, UNUserNotifi
         // Push entitlement missing -> just stay on BGTask-based notifications.
     }
 
-    // Show push banners even when Stark Store is open
+    // Show push banners even when Stark Store is open + refresh the widget instantly
     nonisolated func userNotificationCenter(
         _ center: UNUserNotificationCenter,
         willPresent notification: UNNotification,
         withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void
     ) {
+        WidgetCenter.shared.reloadTimelines(ofKind: "StarkStoreUpdates")
         completionHandler([.banner, .list, .sound, .badge])
     }
 }

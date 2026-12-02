@@ -1,0 +1,65 @@
+name: Build Golem IPA (Android in the palm)
+
+on:
+  push:
+    branches: [ main, master ]
+    paths:
+      - 'Golem/**'
+      - '.github/workflows/build-golem.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-golem:
+    runs-on: macos-latest
+    steps:
+      - name: Checkout Source
+        uses: actions/checkout@v4
+
+      - name: Generate Xcode Project & Build Golem (Unsigned)
+        working-directory: Golem
+        run: |
+          if ! command -v xcodegen &> /dev/null; then
+            brew install xcodegen
+          fi
+          xcodegen generate
+          VER=$(python3 -c "import re; print(re.search(r'MARKETING_VERSION: \"([^\"]+)\"', open('project.yml').read()).group(1))")
+          BLDN=$(python3 -c "import re; print(re.search(r'CURRENT_PROJECT_VERSION: \"([^\"]+)\"', open('project.yml').read()).group(1))")
+          python3 -c "import plistlib,sys; d={'CFBundleDisplayName':'Golem','CFBundleName':'Golem','CFBundleExecutable':'Golem','CFBundleIdentifier':'com.ross.golem','CFBundlePackageType':'APPL','CFBundleInfoDictionaryVersion':'6.0','CFBundleShortVersionString':sys.argv[1],'CFBundleVersion':sys.argv[2],'UILaunchScreen':{},'UIStatusBarStyle':'UIStatusBarStyleLightContent','UISupportedInterfaceOrientations':['UIInterfaceOrientationPortrait'],'NSAppTransportSecurity':{'NSAllowsArbitraryLoads':True},'NSLocalNetworkUsageDescription':'Golem reaches your own Android bridge on your tailnet.'}; plistlib.dump(d, open('Golem/Info.plist','wb')); print('full Info.plist written')" "$VER" "$BLDN"
+          xcodebuild clean build \
+            -project Golem.xcodeproj \
+            -target Golem \
+            -configuration Release \
+            -sdk iphoneos \
+            SYMROOT="$PWD/build" \
+            CODE_SIGN_IDENTITY="" \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGNING_ALLOWED=NO
+
+      - name: Package Unsigned IPA
+        working-directory: Golem
+        run: |
+          APP_PATH=$(find build/Release-iphoneos -maxdepth 1 -name "*.app" | head -1)
+          mkdir -p Payload
+          cp -R "$APP_PATH" Payload/
+          zip -qry Golem-unsigned.ipa Payload
+          ls -la Golem-unsigned.ipa
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Golem-ipa
+          path: Golem/Golem-unsigned.ipa
+
+      - name: Publish to Stark Store (GitHub release relay)
+        if: github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          VER=$(python3 -c "import zipfile,plistlib; z=zipfile.ZipFile('Golem/Golem-unsigned.ipa'); info=[n for n in z.namelist() if n.endswith('.app/Info.plist')][0]; print(plistlib.loads(z.read(info))['CFBundleShortVersionString'])")
+          ASSET="Golem__com.ross.golem__${VER}.ipa"
+          cp Golem/Golem-unsigned.ipa "$ASSET"
+          gh release view store-upload --repo rossdy12-cyber/SonyAmpPreamp >/dev/null 2>&1 || gh release create store-upload --repo rossdy12-cyber/SonyAmpPreamp --title "Stark Store upload relay" --notes "Unsigned IPAs for the NAS relay to sign and publish"
+          gh release upload store-upload "$ASSET" --repo rossdy12-cyber/SonyAmpPreamp --clobber
+          echo "RELEASED: $ASSET"

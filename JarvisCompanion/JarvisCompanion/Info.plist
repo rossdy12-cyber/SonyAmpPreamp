@@ -16,6 +16,8 @@
     <string>JarvisCompanion</string>
     <key>CFBundlePackageType</key>
     <string>APPL</string>
+    <key>NSFaceIDUsageDescription</key>
+    <string>Face ID authorizes unlocking your PCs via the Warden bridge.</string>
     <key>CFBundleShortVersionString</key>
     <string>7.0</string>
     <key>CFBundleVersion</key>

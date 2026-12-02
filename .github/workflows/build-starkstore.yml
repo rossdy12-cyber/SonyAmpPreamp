@@ -26,7 +26,7 @@ jobs:
           fi
           xcodegen generate
           if [ ! -f StarkStoreWidget/Info.plist ]; then
-            python3 -c "import plistlib; d={'CFBundleDisplayName':'Stark Store','CFBundleShortVersionString':'2.1.0','CFBundleVersion':'11','NSExtension':{'NSExtensionPointIdentifier':'com.apple.widgetkit-extension'},'NSAppTransportSecurity':{'NSAllowsArbitraryLoads': True}}; plistlib.dump(d, open('StarkStoreWidget/Info.plist','wb'))"
+            python3 -c "import plistlib; d={'CFBundleDisplayName':'Stark Store','CFBundleShortVersionString':'2.1.0','CFBundleVersion':'13','NSExtension':{'NSExtensionPointIdentifier':'com.apple.widgetkit-extension'},'NSAppTransportSecurity':{'NSAllowsArbitraryLoads': True}}; plistlib.dump(d, open('StarkStoreWidget/Info.plist','wb'))"
             echo 'widget Info.plist created (xcodegen skipped it)'
           fi
           xcodebuild clean build \
@@ -45,6 +45,18 @@ jobs:
           mkdir -p out/Payload
           cp -R "build/Release-iphoneos/StarkStore.app" out/Payload/
           cd out && zip -r9 StarkStore.ipa Payload
+
+      - name: Publish to Stark Store (GitHub release relay)
+        if: github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          VER=$(python3 -c "import zipfile,plistlib; z=zipfile.ZipFile('StarkStore/out/StarkStore.ipa'); info=[n for n in z.namelist() if n.endswith('.app/Info.plist')][0]; print(plistlib.loads(z.read(info))['CFBundleShortVersionString'])")
+          ASSET="StarkStore__app.starkstore.client__${VER}.ipa"
+          cp StarkStore/out/StarkStore.ipa "$ASSET"
+          gh release view store-upload --repo rossdy12-cyber/SonyAmpPreamp >/dev/null 2>&1 ||             gh release create store-upload --repo rossdy12-cyber/SonyAmpPreamp --title "Stark Store upload relay" --notes "Unsigned IPAs for the NAS relay to sign and publish"
+          gh release upload store-upload "$ASSET" --repo rossdy12-cyber/SonyAmpPreamp --clobber
+          echo "RELEASED: $ASSET - the NAS relay will sign and publish it within ~2 minutes"
 
       - name: Upload StarkStore IPA Artifact
         uses: actions/upload-artifact@v4

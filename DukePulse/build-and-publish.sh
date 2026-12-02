@@ -1,10 +1,4 @@
-#!/usr/bin/env bash
-set -uo pipefail
-
-STORE_URL="https://navidrome.nas-server.co.uk"
-TOKEN="${SIDESTORE_UPLOAD_TOKEN:?set SIDESTORE_UPLOAD_TOKEN}"
 VERSION="1.2.1"
-BUNDLE_ID="com.ross.dukepulse"
 APP_NAME="DukePulse"
 
 cd "$(dirname "$0")"

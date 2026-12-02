@@ -260,7 +260,7 @@ final class WardenStore: NSObject, ObservableObject {
         guard octets.count == 6 else { return nil }
         let normalizedMAC = octets.map { String(format: "%02X", $0) }.joined(separator: ":")
         guard normalizedMAC == "B8:FB:B3:C6:0E:7D" else { return nil }
-        return "ssh -i /mnt/.ix-apps/app_configs/deepai-agent/data/bridge/warden-asus-wol/id_ed25519 -p 26 -o BatchMode=yes -o IdentitiesOnly=yes -o ConnectTimeout=5 -o StrictHostKeyChecking=yes -o UserKnownHostsFile=/mnt/.ix-apps/app_configs/deepai-agent/data/bridge/warden-asus-wol/known_hosts admin@192.168.0.116"
+        return "ssh -T -i /mnt/.ix-apps/app_configs/deepai-agent/data/bridge/warden-asus-wol/id_ed25519 -p 26 -o BatchMode=yes -o IdentitiesOnly=yes -o ConnectTimeout=5 -o StrictHostKeyChecking=yes -o UserKnownHostsFile=/mnt/.ix-apps/app_configs/deepai-agent/data/bridge/warden-asus-wol/known_hosts admin@192.168.0.116"
     }
 
     // MARK: - Actions

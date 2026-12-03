@@ -14,6 +14,14 @@
       "iconURL": "https://navidrome.nas-server.co.uk/sidestore/AppIcon.png",
       "versions": [
         {
+          "version": "2.4.188",
+          "date": "2026-12-03",
+          "localizedDescription": "v2.4.188: ci: trim the upload token and log the receiver reply",
+          "downloadURL": "https://github.com/rossdy12-cyber/SonyAmpPreamp/releases/download/v2.4.188/SonyAmpPreamp.ipa",
+          "size": 668204,
+          "minOSVersion": "16.0"
+        },
+        {
           "version": "2.4.187",
           "date": "2026-12-03",
           "localizedDescription": "v2.4.187: ci: publish BloodMesh to the Stark Store from Actions (receiver signs it)",

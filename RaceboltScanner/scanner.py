@@ -472,8 +472,112 @@ GROUP BY sku.meta_value HAVING c > 1 LIMIT 30
         add("INFO", "Store data", "No duplicate SKUs", "", SITE)
 
 
+# ---------------------------------------------------------------- deep scan
+UTILITY_RE = re.compile(r"/(basket|cart|checkout|my-account|wishlist|compare)(/|$)", re.I)
+ASSET_RE = re.compile(r"\.(jpg|jpeg|png|webp|gif|pdf|svg)$", re.I)
+
+
+def deep_sweep(page_urls, log, progress=None):
+    """Full scan of EVERY sitemap page: one fetch per page, status + speed + SEO in one pass."""
+    pages = [u for u in page_urls if not ASSET_RE.search(u) and not UTILITY_RE.search(u)]
+    total = len(pages)
+    limit = int(os.environ.get("RB_DEEP_LIMIT", "0") or 0)
+    if limit:
+        pages = pages[:limit]
+        total = len(pages)
+    log(f"DEEP SWEEP: fetching all {total} pages (single pass: status + SEO)…")
+    if progress:
+        progress(0, total, "deep sweep")
+
+    stats = {"ok": 0, "errors": [], "slow": [], "no_title": [], "short_title": [], "long_title": [],
+             "no_desc": [], "short_desc": [], "no_h1": [], "multi_h1": [], "no_canon": [],
+             "wrong_canon": [], "noindex": [], "thin": [], "alt": []}
+    done = [0]
+
+    def work(u):
+        t0 = time.time()
+        r = fetch(u, timeout=TIMEOUT)
+        dt = time.time() - t0
+        code = r.status_code if r else 0
+        seo = None
+        if r is not None and r.status_code == 200:
+            t = r.text
+            tm = re.search(r"<title>(.*?)</title>", t, re.S | re.I)
+            dm = re.search(r'<meta name="description" content="([^"]*)"', t, re.I)
+            h1s = re.findall(r"<h1[^>]*>(.*?)</h1>", t, re.S | re.I)
+            canon = re.search(r'<link rel="canonical" href="([^"]*)"', t, re.I)
+            words = len(_strip_html(t).split())
+            seo = {
+                "title": (tm.group(1).strip() if tm else ""),
+                "desc": (dm.group(1).strip() if dm else ""),
+                "h1": len(h1s),
+                "canon": canon.group(1) if canon else "",
+                "noindex": bool(re.search(r'<meta name="robots" content="[^"]*noindex', t, re.I)),
+                "words": words,
+                "noalt": len([i for i in re.findall(r"<img[^>]*>", t) if "alt=" not in i]),
+            }
+        return u, code, dt, seo
+
+    with ThreadPoolExecutor(max_workers=16) as ex:
+        futures = {ex.submit(work, u): u for u in pages}
+        for fut in as_completed(futures):
+            u, code, dt, seo = fut.result()
+            done[0] += 1
+            if code >= 500 or code == 0:
+                stats["errors"].append((u, code))
+            elif code >= 400:
+                stats["errors"].append((u, code))
+            if dt > 3.0:
+                stats["slow"].append((u, dt))
+            if seo:
+                if not seo["title"]: stats["no_title"].append(u)
+                elif len(seo["title"]) < 25: stats["short_title"].append(u)
+                elif len(seo["title"]) > 65: stats["long_title"].append(u)
+                if not seo["desc"]: stats["no_desc"].append(u)
+                elif len(seo["desc"]) < 60: stats["short_desc"].append(u)
+                if seo["h1"] == 0: stats["no_h1"].append(u)
+                elif seo["h1"] > 1: stats["multi_h1"].append(u)
+                if not seo["canon"]: stats["no_canon"].append(u)
+                elif urlparse(seo["canon"]).path != urlparse(u).path: stats["wrong_canon"].append(u)
+                if seo["noindex"]: stats["noindex"].append(u)
+                if seo["words"] < 50: stats["thin"].append(u)
+                if seo["noalt"] > 2: stats["alt"].append((u, seo["noalt"]))
+            if progress and done[0] % 250 == 0:
+                progress(done[0], total, "deep sweep")
+
+    # ---- emit findings (aggregated, capped rows per category) ----
+    CAP = 25
+    def emit(sev, cat, lst, fmt_item, detail, url_of):
+        if not lst:
+            return
+        for x in lst[:CAP]:
+            add(sev, cat, fmt_item(x), detail, url_of(x))
+        if len(lst) > CAP:
+            add(sev if sev != "WARN" else "WARN", cat,
+                f"…and {len(lst)-CAP} more", f"Total in category: {len(lst)}. Full list in CSV export.", SITE)
+
+    emit("URGENT", "Broken pages", stats["errors"], lambda x: f"HTTP {x[1]}", "Page returns an error.", lambda x: x[0])
+    emit("WARN", "Performance", stats["slow"], lambda x: f"Slow ({x[1]:.1f}s)", "Over 3s response.", lambda x: x[0])
+    emit("URGENT", "SEO titles", stats["no_title"], lambda u: "NO <title>", "", lambda u: u)
+    emit("WARN", "SEO titles", stats["short_title"], lambda u: "Short title (<25)", "", lambda u: u)
+    emit("WARN", "SEO titles", stats["long_title"], lambda u: "Long title (>65)", "", lambda u: u)
+    emit("URGENT", "SEO meta descriptions", stats["no_desc"], lambda u: "NO meta description", "", lambda u: u)
+    emit("WARN", "SEO meta descriptions", stats["short_desc"], lambda u: "Short description (<60)", "", lambda u: u)
+    emit("WARN", "SEO headings", stats["no_h1"], lambda u: "NO H1 heading", "", lambda u: u)
+    emit("WARN", "SEO headings", stats["multi_h1"], lambda u: "Multiple H1s", "", lambda u: u)
+    emit("WARN", "SEO canonical", stats["no_canon"], lambda u: "No canonical", "", lambda u: u)
+    emit("URGENT", "SEO canonical", stats["wrong_canon"], lambda u: "Canonical points elsewhere", "", lambda u: u)
+    emit("URGENT", "SEO indexability", stats["noindex"], lambda u: "noindex on content page", "", lambda u: u)
+    emit("WARN", "SEO content", stats["thin"], lambda u: "Thin content (<50 words)", "", lambda u: u)
+    emit("WARN", "SEO/Accessibility", stats["alt"], lambda x: f"{x[1]} images missing alt", "", lambda x: x[0])
+
+    add("INFO", "Deep sweep", f"Checked all {total} pages",
+        f"OK {stats['ok'] + total - len(stats['errors']) - 0}, errors {len(stats['errors'])}, "
+        f"no-desc {len(stats['no_desc'])}, no-H1 {len(stats['no_h1'])}, thin {len(stats['thin'])}.", SITE)
+
+
 # ---------------------------------------------------------------- scan runner
-def run_scan(log, done_cb):
+def run_scan(log, done_cb, deep=False, progress=None):
     global results
     with results_lock:
         results = []
@@ -483,7 +587,10 @@ def run_scan(log, done_cb):
             check_ssl_expiry(log)
             page_urls = check_sitemap_and_pages(log)
             check_homepage_links(log)
-            check_seo_pages(page_urls, log)
+            if deep and page_urls:
+                deep_sweep(page_urls, log, progress)
+            else:
+                check_seo_pages(page_urls, log)
             check_robots_and_404(log)
             check_speed_homepage(log)
             check_meta_seo_home(log)
@@ -570,18 +677,24 @@ class App(tk.Tk):
 
         top = tk.Frame(self, bg="#0f172a")
         top.pack(fill="x", padx=10, pady=8)
-        self.btn = tk.Button(top, text="▶  START SCAN", command=self.start,
+        self.btn = tk.Button(top, text="▶  QUICK SCAN", command=lambda: self.start(deep=False),
                              bg="#dc2626", fg="white", font=("Segoe UI", 11, "bold"),
                              activebackground="#b91c1c", relief="flat", padx=18, pady=6)
         self.btn.pack(side="left")
+        self.btn_deep = tk.Button(top, text="⛏  DEEP SCAN (all pages, ~30 min)", command=lambda: self.start(deep=True),
+                                  bg="#b45309", fg="white", font=("Segoe UI", 11, "bold"),
+                                  activebackground="#92400e", relief="flat", padx=18, pady=6)
+        self.btn_deep.pack(side="left", padx=8)
         tk.Button(top, text="Export CSV", command=self.export, bg="#334155", fg="white",
                   font=("Segoe UI", 10), relief="flat", padx=14, pady=6).pack(side="left", padx=8)
         self.summary_lbl = tk.Label(top, text="", bg="#0f172a", fg="#94a3b8", font=("Segoe UI", 10))
         self.summary_lbl.pack(side="left", padx=12)
 
-        self.progress = ttk.Progressbar(self, mode="indeterminate", length=200)
+        self.progress = ttk.Progressbar(self, mode="determinate", length=200, maximum=100)
         self.progress.pack(fill="x", padx=10)
-        self.progress.stop()
+        self.progress["value"] = 0
+        self.progress_lbl = tk.Label(self, text="", bg="#0f172a", fg="#60a5fa", font=("Consolas", 9))
+        self.progress_lbl.pack(fill="x", padx=10)
 
         mid = tk.Frame(self, bg="#0f172a")
         mid.pack(fill="both", expand=True, padx=10, pady=6)
@@ -617,13 +730,18 @@ class App(tk.Tk):
             self.logbox.configure(state="disabled")
         self.after(0, _)
 
-    def start(self):
+    def start(self, deep=False):
         global scanning
         if scanning:
             return
         scanning = True
         self.btn.configure(state="disabled", text="SCANNING…")
-        self.progress.start(12)
+        self.btn_deep.configure(state="disabled", text="SCANNING…")
+        self.progress_lbl.configure(text="Deep sweep: 0 / ?" if deep else "")
+        self.progress["maximum"] = 100
+        self.progress["value"] = 0
+        if not deep:
+            self.progress.start(12)
         self.logbox.configure(state="normal")
         self.logbox.delete("1.0", "end")
         self.logbox.configure(state="disabled")
@@ -632,8 +750,15 @@ class App(tk.Tk):
         with results_lock:
             results.clear()
 
+        def progress(done, total, label):
+            def _():
+                self.progress["maximum"] = total
+                self.progress["value"] = done
+                self.progress_lbl.configure(text=f"{label}: {done:,} / {total:,} pages")
+            self.after(0, _)
+
         def do_scan():
-            run_scan(self.log, self.done)
+            run_scan(self.log, self.done, deep=deep, progress=progress)
         threading.Thread(target=do_scan, daemon=True).start()
 
     def done(self):
@@ -642,7 +767,10 @@ class App(tk.Tk):
 
         def _():
             self.progress.stop()
-            self.btn.configure(state="normal", text="▶  START SCAN")
+            self.progress["value"] = 0
+            self.progress_lbl.configure(text="")
+            self.btn.configure(state="normal", text="▶  QUICK SCAN")
+            self.btn_deep.configure(state="normal")
             with results_lock:
                 data = list(results)
             urg = sum(1 for r in data if r["severity"] == "URGENT")
@@ -650,9 +778,16 @@ class App(tk.Tk):
             info = len(data) - urg - warn
             self.summary_lbl.configure(
                 text=f"URGENT: {urg}   WARN: {warn}   INFO: {info}   — double-click a row to open its URL")
+            shown = 0
             for r in data:
+                if shown >= 500:
+                    self.tree.insert("", "end", values=("INFO", "Export",
+                        f"…{len(data)-shown} more findings not listed",
+                        "Use Export CSV for the complete report"), tags=("INFO",))
+                    break
                 self.tree.insert("", "end", values=(r["severity"], r["category"], r["item"], r["detail"]),
                                  tags=(r["severity"],))
+                shown += 1
             self.log("Scan complete.")
         self.after(0, _)
 

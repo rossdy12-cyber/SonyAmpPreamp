@@ -51,12 +51,21 @@ jobs:
       - name: Publish to Stark Store
         working-directory: BloodMesh
         run: |
+          # secrets often carry a trailing newline; the receiver compares the token exactly
+          TOKEN=$(printf '%s' "$TOKEN" | tr -d '[:space:]')
           if [ -z "$TOKEN" ]; then echo "no SIDESTORE_UPLOAD_TOKEN - artifact only"; exit 0; fi
           VERSION="2.4.${{ github.run_number }}"
           NOTES=$(python3 -c "import urllib.parse;print(urllib.parse.quote('Mesh VPN build from CI'))")
-          curl -fsSL -X POST             -H "X-Upload-Token: $TOKEN"             -H "Content-Type: application/octet-stream"             --data-binary @out/BloodMesh.ipa             "$STORE/sidestore-api/upload?bundleId=${BUNDLE_ID}&version=${VERSION}&name=BloodMesh&notes=${NOTES}"
+          CODE=$(curl -s -o /tmp/publish.json -w '%{http_code}' -X POST \
+            -H "X-Upload-Token: $TOKEN" \
+            -H "Content-Type: application/octet-stream" \
+            --data-binary @out/BloodMesh.ipa \
+            "$STORE/sidestore-api/upload?bundleId=${BUNDLE_ID}&version=${VERSION}&name=BloodMesh&notes=${NOTES}")
+          echo "upload HTTP $CODE"
+          cat /tmp/publish.json || true
           echo
           curl -fsSL "$STORE/sidestore-api/verify-ipa?bundleId=${BUNDLE_ID}" || true
+          [ "$CODE" = "200" ] || { echo "publish failed"; exit 1; }
 
       - name: Upload BloodMesh IPA Artifact
         uses: actions/upload-artifact@v4

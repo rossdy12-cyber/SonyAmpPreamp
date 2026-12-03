@@ -82,6 +82,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
             self.seedStaticPeers()
             self.sendHandshakePing()
             self.sendAllHolePunchPings()
+            self.sendLanBroadcastPings()
             self.startKeepaliveTimer()
             self.startReadingFromPacketFlow()
             completionHandler(nil)
@@ -255,6 +256,9 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         let flags = fcntl(fd, F_GETFL, 0)
         _ = fcntl(fd, F_SETFL, flags | O_NONBLOCK)
 
+        var yes: Int32 = 1
+        setsockopt(fd, SOL_SOCKET, SO_BROADCAST, &yes, socklen_t(MemoryLayout<Int32>.size))
+
         var sndBuf: Int32 = 512 * 1024
         var rcvBuf: Int32 = 512 * 1024
         setsockopt(fd, SOL_SOCKET, SO_SNDBUF, &sndBuf, socklen_t(MemoryLayout<Int32>.size))
@@ -333,6 +337,10 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
                     }
                     pongPayload.append(pt.subdata(in: 8..<12))
                     sendEncryptedPacket(type: 6, payload: pongPayload, to: fromAddr)
+
+                    // Punch back as well: whoever punched us now has our real address, and we
+                    // want theirs verified from our side too (the pong alone only fixes one end).
+                    sendPunchPing(toVIP: senderVIP, addr: fromAddr)
                 }
             } else if ptype == 6, pt.count >= 12 {
                 // Direct P2P UDP Hole-Punch Pong!
@@ -344,9 +352,17 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
                 let responderVIP = "\(pt[8]).\(pt[9]).\(pt[10]).\(pt[11])"
                 let epStr = endpointString(from: fromAddr)
 
+                // The relay answers punches on a peer's behalf. A pong that came from the relay
+                // says "it is alive", not "it lives at the relay" - so it must not overwrite a
+                // real address learned from a genuine punch, or the path flaps every keepalive.
+                let fromRelay = fromAddr.sin_addr.s_addr == serverAddr.sin_addr.s_addr
                 if var existing = directPeers[responderVIP] {
-                    existing.verifiedAddr = fromAddr
-                    existing.externalEndpoint = epStr
+                    let haveRealAddress = existing.verifiedAddr != nil
+                        && existing.verifiedAddr!.sin_addr.s_addr != serverAddr.sin_addr.s_addr
+                    if !fromRelay || !haveRealAddress {
+                        existing.verifiedAddr = fromAddr
+                        existing.externalEndpoint = epStr
+                    }
                     existing.lastDirectPong = now
                     existing.rttMs = rtt
                     directPeers[responderVIP] = existing
@@ -356,7 +372,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
                         externalEndpoint: epStr,
                         lanEndpoint: "",
                         addr: fromAddr,
-                        verifiedAddr: fromAddr,
+                        verifiedAddr: fromRelay ? nil : fromAddr,
                         lastDirectPong: now,
                         rttMs: rtt,
                         role: responderVIP == "100.64.0.2" ? "home-lan-p2p" : "coven-peer",
@@ -520,6 +536,53 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         sendEncryptedPacket(type: 5, payload: payload, to: addr)
     }
 
+    /// Subnet broadcast addresses for the interfaces a peer could share a cable/wifi with.
+    /// Punching here reaches same-LAN peers directly, without the relay or NAT hairpinning -
+    /// which is the case that otherwise never resolves (both ends behind one router).
+    private func lanBroadcastAddresses() -> [String] {
+        var result: [String] = []
+        var ifaddrPtr: UnsafeMutablePointer<ifaddrs>?
+        guard getifaddrs(&ifaddrPtr) == 0, let first = ifaddrPtr else { return result }
+        defer { freeifaddrs(ifaddrPtr) }
+        var ptr: UnsafeMutablePointer<ifaddrs>? = first
+        while let entry = ptr {
+            let ifa = entry.pointee
+            ptr = ifa.ifa_next
+            guard let addrPtr = ifa.ifa_addr,
+                  addrPtr.pointee.sa_family == sa_family_t(AF_INET) else { continue }
+            let flags = Int32(ifa.ifa_flags)
+            guard (flags & IFF_UP) != 0, (flags & IFF_LOOPBACK) == 0 else { continue }
+            let ifaName = String(cString: ifa.ifa_name)
+            guard ifaName == "en0" || ifaName == "en1" else { continue }
+            let ipRaw = addrPtr.withMemoryRebound(to: sockaddr_in.self, capacity: 1) {
+                $0.pointee.sin_addr.s_addr
+            }
+            var maskRaw: UInt32 = 0xFFFF_FFFF
+            if let maskPtr = ifa.ifa_netmask, maskPtr.pointee.sa_family == sa_family_t(AF_INET) {
+                maskRaw = maskPtr.withMemoryRebound(to: sockaddr_in.self, capacity: 1) {
+                    $0.pointee.sin_addr.s_addr
+                }
+            }
+            let broadcastRaw = ipRaw | ~maskRaw
+            guard broadcastRaw != ipRaw else { continue }
+            var broadcast = in_addr(s_addr: broadcastRaw)
+            if let text = inet_ntoa(broadcast) {
+                result.append(String(cString: text))
+            }
+            _ = broadcast
+        }
+        return result
+    }
+
+    private func sendLanBroadcastPings() {
+        var targets = lanBroadcastAddresses()
+        targets.append("255.255.255.255")
+        for target in Set(targets) {
+            guard let addr = makeSockAddr(ip: target, port: serverPort) else { continue }
+            sendPunchPing(toVIP: clientVIP, addr: addr)
+        }
+    }
+
     private func sendAllHolePunchPings() {
         ioQueue.async { [weak self] in
             guard let self = self else { return }
@@ -536,6 +599,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         timer.setEventHandler { [weak self] in
             self?.sendHandshakePing()
             self?.sendAllHolePunchPings()
+            self?.sendLanBroadcastPings()
         }
         timer.resume()
         self.keepaliveTimer = timer

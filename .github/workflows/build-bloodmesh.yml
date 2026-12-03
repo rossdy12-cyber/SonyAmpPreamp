@@ -13,20 +13,22 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: bloodmesh-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   build-bloodmesh:
     runs-on: macos-15-intel
-    env:
-      TOKEN: ${{ secrets.SIDESTORE_UPLOAD_TOKEN }}
-      BUNDLE_ID: com.ross.bloodmesh
-      STORE: https://navidrome.nas-server.co.uk
+    timeout-minutes: 60
     steps:
       - name: Checkout Source
         uses: actions/checkout@v4
 
-      - name: Generate Xcode Project & Build BloodMesh + Widget
+      - name: Generate Xcode Project & Build BloodMesh + Widget + Tunnel
         working-directory: BloodMesh
         run: |
+          set -euo pipefail
           if ! command -v xcodegen &> /dev/null; then
             brew install xcodegen
           fi
@@ -44,28 +46,11 @@ jobs:
       - name: Package Payload into BloodMesh.ipa
         working-directory: BloodMesh
         run: |
-          mkdir -p out/Payload
+          set -euo pipefail
+          rm -rf out && mkdir -p out/Payload
           cp -R "build/Release-iphoneos/BloodMesh.app" out/Payload/
           cd out && zip -r9 BloodMesh.ipa Payload
-
-      - name: Publish to Stark Store
-        working-directory: BloodMesh
-        run: |
-          # secrets often carry a trailing newline; the receiver compares the token exactly
-          TOKEN=$(printf '%s' "$TOKEN" | tr -d '[:space:]')
-          if [ -z "$TOKEN" ]; then echo "no SIDESTORE_UPLOAD_TOKEN - artifact only"; exit 0; fi
-          VERSION="2.4.${{ github.run_number }}"
-          NOTES=$(python3 -c "import urllib.parse;print(urllib.parse.quote('Mesh VPN build from CI'))")
-          CODE=$(curl -s -o /tmp/publish.json -w '%{http_code}' -X POST \
-            -H "X-Upload-Token: $TOKEN" \
-            -H "Content-Type: application/octet-stream" \
-            --data-binary @out/BloodMesh.ipa \
-            "$STORE/sidestore-api/upload?bundleId=${BUNDLE_ID}&version=${VERSION}&name=BloodMesh&notes=${NOTES}")
-          echo "upload HTTP $CODE"
-          cat /tmp/publish.json || true
-          echo
-          curl -fsSL "$STORE/sidestore-api/verify-ipa?bundleId=${BUNDLE_ID}" || true
-          [ "$CODE" = "200" ] || { echo "publish failed"; exit 1; }
+          rm -rf Payload
 
       - name: Upload BloodMesh IPA Artifact
         uses: actions/upload-artifact@v4
@@ -73,3 +58,19 @@ jobs:
           name: BloodMesh-ipa
           path: BloodMesh/out/BloodMesh.ipa
           if-no-files-found: error
+
+      - name: Publish IPA to store-upload release (NAS relay signs + publishes)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        working-directory: BloodMesh
+        run: |
+          set -euo pipefail
+          VERSION=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' build/Release-iphoneos/BloodMesh.app/Info.plist)
+          IPA="BloodMesh__com.ross.bloodmesh__${VERSION}.ipa"
+          cp out/BloodMesh.ipa "out/${IPA}"
+          TAG="store-upload"
+          if ! gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --title "Store Upload" --notes "Unsigned IPAs for the NAS relay to sign and publish"
+          fi
+          gh release upload "$TAG" "out/${IPA}" --repo "$GITHUB_REPOSITORY" --clobber
+          echo "RELEASED: ${IPA} - the NAS relay will sign and publish it."

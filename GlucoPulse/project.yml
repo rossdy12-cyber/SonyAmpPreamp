@@ -10,8 +10,8 @@ settings:
   base:
     SWIFT_VERSION: "5.0"
     SWIFT_STRICT_CONCURRENCY: minimal
-    MARKETING_VERSION: "2.5.3"
-    CURRENT_PROJECT_VERSION: "34"
+    MARKETING_VERSION: "2.5.4"
+    CURRENT_PROJECT_VERSION: "35"
 
 targets:
   GlucoPulse:
@@ -48,7 +48,10 @@ targets:
         UIStatusBarStyle: UIStatusBarStyleLightContent
         UIBackgroundModes:
           - fetch
+          - processing
           - bluetooth-central
+        BGTaskSchedulerPermittedIdentifiers:
+          - app.truenas.glucopulse.refresh
         NSBluetoothAlwaysUsageDescription: GlucoPulse monitors nearby Dexcom G7 and Tandem t:slim X2 Bluetooth LE signal status (read-only).
         NSLocalNetworkUsageDescription: GlucoPulse connects to your Nightscout or TrueNAS bridge over your local network or Tailscale.
         UIApplicationSceneManifest:

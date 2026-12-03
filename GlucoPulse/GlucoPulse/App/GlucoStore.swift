@@ -1,3 +1,4 @@
+import BackgroundTasks
 import Combine
 import CoreBluetooth
 import Foundation
@@ -196,6 +197,11 @@ final class GlucoStore: NSObject, ObservableObject {
     private static let lastHighAlertAtKey = "gluco.lastHighAlertAt"
     private static let lastLowAlertAtKey = "gluco.lastLowAlertAt"
     private static let lastUrgentLowAlertAtKey = "gluco.lastUrgentLowAlertAt"
+    private static let tandemHistoryCursorKey = "gluco.tandemHistoryFetchCursor.v2"
+    private static let tandemLastUploadedSeqKey = "gluco.tandemSourceLastUploadedSeq.v2"
+
+    nonisolated static let bgRefreshTaskIdentifier = "app.truenas.glucopulse.refresh"
+    nonisolated static let bleRestoreIdentifier = "app.truenas.glucopulse.ble.central"
 
     // Dexcom G7 & Tandem GATT Service & Characteristic UUIDs (LoopKit / G7SensorKit / jwoglom pumpX2 spec)
     nonisolated static let g7AdvServiceUUID = CBUUID(string: "FEBC")
@@ -408,7 +414,21 @@ final class GlucoStore: NSObject, ObservableObject {
     private var tandemRawHistoryLogs: [UInt32: Data] = [:]
     private var tandemPendingHistoryUpload: [UInt32: Data] = [:]
     private var tandemRawSettingsCargo: [String: String] = [:]
-    private var tandemHistoryFetchCursor: UInt32 = 0
+    private var isUploadingBLEHistory: Bool = false
+    private var hasUploadedSettingsCargo: Bool = false
+    private var pendingManualCloudTouch: Bool = false
+    private var pendingLiveStatusAfterHistorySync: Bool = false
+    private var historyStreamBusyRetries: Int = 0
+    private var historySyncStartedAt: Date = .distantPast
+    private var historyBgTaskId: UIBackgroundTaskIdentifier = .invalid
+    private var tandemSourceLastUploadError: String = ""
+    private var tandemHistoryFetchCursor: UInt32 = 0 {
+        didSet {
+            if tandemHistoryFetchCursor > 0 {
+                UserDefaults.standard.set(Int(tandemHistoryFetchCursor), forKey: Self.tandemHistoryCursorKey)
+            }
+        }
+    }
     private var tandemHistoryFetchEnd: UInt32 = 0
     private var tandemHistoryExpectedInBatch: Int = 0
     private var tandemHistoryReceivedInBatch: Int = 0
@@ -508,6 +528,14 @@ final class GlucoStore: NSObject, ObservableObject {
         tandemPairingCode = savedTandemCode
         let savedSensorName = d.string(forKey: Self.g7SensorNameKey) ?? "DXCMAK"
         g7BLEConnectedName = savedSensorName
+        let savedLastUp = d.integer(forKey: Self.tandemLastUploadedSeqKey)
+        if savedLastUp > 0 {
+            tandemSourceLastUploadedSeq = UInt32(savedLastUp)
+        }
+        let savedCursor = d.integer(forKey: Self.tandemHistoryCursorKey)
+        if savedCursor > 0 {
+            tandemHistoryFetchCursor = UInt32(savedCursor)
+        }
 
         // Default demoMode to false so fake data is NEVER shown unless explicitly enabled
         let isDemo = d.object(forKey: Self.demoModeKey) as? Bool ?? false
@@ -565,6 +593,70 @@ final class GlucoStore: NSObject, ObservableObject {
             Task { @MainActor in
                 self?.pollConnectedG7Peripherals()
                 await self?.refreshAll()
+            }
+        }
+
+        scheduleNextBackgroundRefresh()
+    }
+
+    // MARK: - App Lifecycle & Background Execution
+
+    private func beginHistoryBackgroundTask() {
+        guard historyBgTaskId == .invalid else { return }
+        historyBgTaskId = UIApplication.shared.beginBackgroundTask(withName: "GlucoPulseHistorySync") { [weak self] in
+            Task { @MainActor in
+                guard let self, self.historyBgTaskId != .invalid else { return }
+                UIApplication.shared.endBackgroundTask(self.historyBgTaskId)
+                self.historyBgTaskId = .invalid
+            }
+        }
+    }
+
+    private func endHistoryBackgroundTaskIfIdle() {
+        guard !isSyncingTandemHistory, !isUploadingBLEHistory, historyBgTaskId != .invalid else { return }
+        UIApplication.shared.endBackgroundTask(historyBgTaskId)
+        historyBgTaskId = .invalid
+    }
+
+    func scheduleNextBackgroundRefresh() {
+        let request = BGAppRefreshTaskRequest(identifier: Self.bgRefreshTaskIdentifier)
+        request.earliestBeginDate = Date(timeIntervalSinceNow: 15 * 60)
+        try? BGTaskScheduler.shared.submit(request)
+    }
+
+    func handleBackgroundAppRefresh(_ task: BGAppRefreshTask) async {
+        scheduleNextBackgroundRefresh()
+        var cancelled = false
+        task.expirationHandler = {
+            cancelled = true
+        }
+        pollConnectedG7Peripherals()
+        await fetchTandemSourceUploadStatus()
+        if !cancelled {
+            await refreshAll()
+            await uploadPendingBLEHistoryLogsToBridge(forceCloudTouch: false)
+        }
+        task.setTaskCompleted(success: !cancelled)
+    }
+
+    func handleAppBecameActive() async {
+        if g7DirectBLEEnabled {
+            startDirectG7BLE()
+        }
+        pollConnectedG7Peripherals()
+        await fetchTandemSourceUploadStatus()
+        await refreshAll()
+        if !tandemPendingHistoryUpload.isEmpty {
+            await uploadPendingBLEHistoryLogsToBridge(forceCloudTouch: false)
+        }
+    }
+
+    func handleAppEnteredBackground() {
+        scheduleNextBackgroundRefresh()
+        if !tandemPendingHistoryUpload.isEmpty {
+            beginHistoryBackgroundTask()
+            Task { @MainActor in
+                await self.uploadPendingBLEHistoryLogsToBridge(forceCloudTouch: false)
             }
         }
     }
@@ -1111,24 +1203,30 @@ final class GlucoStore: NSObject, ObservableObject {
                   let json = try JSONSerialization.jsonObject(with: data) as? [String: Any] else { return }
             if let lastSeq = json["lastUploadedEventIndex"] as? Int, lastSeq > 0 {
                 tandemSourceLastUploadedSeq = UInt32(lastSeq)
+                UserDefaults.standard.set(lastSeq, forKey: Self.tandemLastUploadedSeqKey)
             }
             if let lastDate = json["lastUploadedAt"] as? String, !lastDate.isEmpty {
                 tandemSourceLastUploadDate = lastDate
+            }
+            if let lastErr = json["lastUploadError"] as? String {
+                tandemSourceLastUploadError = lastErr
             }
             if let storedCount = json["bleStoredCount"] as? Int {
                 tandemBleStoredCount = max(tandemBleStoredCount, storedCount)
             }
             if let maxBleSeq = json["bleMaxSeq"] as? Int, maxBleSeq > 0 {
-                let uMax = UInt32(maxBleSeq)
-                if tandemHistoryFetchCursor < uMax {
-                    tandemHistoryFetchCursor = uMax
+                let uNext = UInt32(maxBleSeq) + 1
+                if tandemHistoryFetchCursor < uNext {
+                    tandemHistoryFetchCursor = uNext
                 }
             }
-            if tandemLastSeqNum > 0 && tandemSourceLastUploadedSeq > 0 {
+            if !tandemSourceLastUploadError.isEmpty {
+                tandemHistorySyncStatus = "Nightscout synced (\(tandemBleStoredCount) BLE logs) · \(tandemSourceLastUploadError)"
+            } else if tandemLastSeqNum > 0 && tandemSourceLastUploadedSeq > 0 {
                 let delta = tandemLastSeqNum > tandemSourceLastUploadedSeq ? (tandemLastSeqNum - tandemSourceLastUploadedSeq) : 0
-                tandemHistorySyncStatus = "Pump Seq #\(tandemLastSeqNum) · Tandem Source #\(tandemSourceLastUploadedSeq) (\(delta) new BLE logs · \(tandemBleStoredCount) synced)"
+                tandemHistorySyncStatus = "Pump Seq #\(tandemLastSeqNum) · Tandem Source #\(tandemSourceLastUploadedSeq) (\(delta) queued · \(tandemBleStoredCount) BLE logs stored)"
             } else if tandemSourceLastUploadedSeq > 0 {
-                tandemHistorySyncStatus = "Tandem Source Last Seq #\(tandemSourceLastUploadedSeq) · \(tandemBleStoredCount) wireless BLE logs synced"
+                tandemHistorySyncStatus = "Tandem Source Last Seq #\(tandemSourceLastUploadedSeq) · \(tandemBleStoredCount) wireless BLE logs stored"
             }
         } catch {}
     }
@@ -1178,9 +1276,24 @@ final class GlucoStore: NSObject, ObservableObject {
         }
     }
 
-    func uploadPendingBLEHistoryLogsToBridge() async {
-        guard !tandemPendingHistoryUpload.isEmpty || !tandemRawSettingsCargo.isEmpty else { return }
-        guard let url = URL(string: "\(truenasBridgeBaseURL)/api/tandem-source/upload-ble-logs") else { return }
+    func uploadPendingBLEHistoryLogsToBridge(forceCloudTouch: Bool = false) async {
+        guard !isUploadingBLEHistory else { return }
+        let shouldSendSettings = !hasUploadedSettingsCargo && !tandemRawSettingsCargo.isEmpty
+        guard !tandemPendingHistoryUpload.isEmpty || shouldSendSettings || forceCloudTouch else {
+            endHistoryBackgroundTaskIfIdle()
+            return
+        }
+        guard let url = URL(string: "\(truenasBridgeBaseURL)/api/tandem-source/upload-ble-logs") else {
+            endHistoryBackgroundTaskIfIdle()
+            return
+        }
+        isUploadingBLEHistory = true
+        beginHistoryBackgroundTask()
+        defer {
+            isUploadingBLEHistory = false
+            endHistoryBackgroundTaskIfIdle()
+        }
+
         let batchToUpload = tandemPendingHistoryUpload
         tandemPendingHistoryUpload.removeAll()
         let logsArray: [[String: Any]] = batchToUpload.keys.sorted().compactMap { seq in
@@ -1191,35 +1304,58 @@ final class GlucoStore: NSObject, ObservableObject {
             "pumpFirstSeq": Int(tandemFirstSeqNum),
             "pumpLastSeq": Int(tandemLastSeqNum),
             "logs": logsArray,
-            "settingsCargo": tandemRawSettingsCargo
+            "settingsCargo": shouldSendSettings ? tandemRawSettingsCargo : [:],
+            "forceCloudTouch": forceCloudTouch
         ]
         do {
-            var req = URLRequest(url: url, timeoutInterval: 40)
+            var req = URLRequest(url: url, timeoutInterval: forceCloudTouch ? 60 : 25)
             req.httpMethod = "POST"
             req.setValue("application/json", forHTTPHeaderField: "Content-Type")
             req.httpBody = try JSONSerialization.data(withJSONObject: payload)
             let (data, resp) = try await URLSession.shared.data(for: req)
             if let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode),
                let json = try JSONSerialization.jsonObject(with: data) as? [String: Any] {
+                if shouldSendSettings {
+                    hasUploadedSettingsCargo = true
+                }
                 let stored = (json["bleStoredCount"] as? Int) ?? tandemRawHistoryLogs.count
                 let nsWritten = (json["nightscoutWritten"] as? Int) ?? 0
                 let newDecoded = (json["newDecodedCount"] as? Int) ?? logsArray.count
                 tandemBleStoredCount = max(tandemBleStoredCount, stored)
+                if let maxBleSeq = json["bleMaxSeq"] as? Int, maxBleSeq > 0 {
+                    let uNext = UInt32(maxBleSeq) + 1
+                    if tandemHistoryFetchCursor < uNext {
+                        tandemHistoryFetchCursor = uNext
+                    }
+                }
                 if let evs = json["events"] as? [[String: Any]] {
                     mergeBridgeDecodedPumpEvents(evs)
                 }
-                if let tsUp = json["tandemSourceUpload"] as? [String: Any],
-                   let upSeq = tsUp["lastUploadedEventIndex"] as? Int, upSeq > 0 {
-                    tandemSourceLastUploadedSeq = UInt32(upSeq)
+                if let tsUp = json["tandemSourceUpload"] as? [String: Any] {
+                    if let upSeq = tsUp["lastUploadedEventIndex"] as? Int, upSeq > 0 {
+                        tandemSourceLastUploadedSeq = UInt32(upSeq)
+                        UserDefaults.standard.set(upSeq, forKey: Self.tandemLastUploadedSeqKey)
+                    }
                     let didUp = (tsUp["uploaded"] as? Bool) ?? false
                     let upEvs = (tsUp["uploadedEvents"] as? Int) ?? 0
+                    let reason = (tsUp["reason"] as? String) ?? ""
                     if didUp {
-                        tandemHistorySyncStatus = "Uploaded \(upEvs) BLE HistoryLogs → Tandem Source EU (Seq #\(upSeq)) · \(nsWritten) to Nightscout"
+                        tandemSourceLastUploadError = ""
+                        tandemHistorySyncStatus = "Uploaded \(upEvs) BLE HistoryLogs → Tandem Source EU (Seq #\(tandemSourceLastUploadedSeq)) · \(nsWritten) to Nightscout"
+                    } else if reason.contains("HTTP 400") || reason.contains("limit reached") || reason.contains("blocked") {
+                        tandemSourceLastUploadError = reason
+                        tandemHistorySyncStatus = "Nightscout synced (\(stored) BLE logs) · \(reason)"
+                    } else if tandemSourceLastUploadedSeq > 0 {
+                        tandemHistorySyncStatus = "Auto-synced \(stored) BLE HistoryLogs → TrueNAS & Nightscout (Tandem Source #\(tandemSourceLastUploadedSeq))"
                     } else {
-                        tandemHistorySyncStatus = "Synced \(stored) BLE HistoryLogs (Seq #\(upSeq)) · \(newDecoded) decoded · \(nsWritten) to Nightscout"
+                        tandemHistorySyncStatus = "Auto-synced \(stored) BLE HistoryLogs → TrueNAS & Nightscout (\(newDecoded) decoded · \(nsWritten) written)"
                     }
                 } else {
-                    tandemHistorySyncStatus = "Synced \(stored) t:slim X2 BLE HistoryLogs (Seq #\(tandemLastSeqNum)) · \(newDecoded) decoded · \(nsWritten) pushed to Nightscout"
+                    tandemHistorySyncStatus = "Auto-synced \(stored) t:slim X2 BLE HistoryLogs (Seq #\(tandemLastSeqNum)) · \(newDecoded) decoded · \(nsWritten) pushed to Nightscout"
+                }
+            } else {
+                for (k, v) in batchToUpload {
+                    tandemPendingHistoryUpload[k] = v
                 }
             }
         } catch {
@@ -1317,7 +1453,14 @@ final class GlucoStore: NSObject, ObservableObject {
         bleScanElapsedSeconds = 0
         startFastBLECatchTimer()
         if centralManager == nil {
-            centralManager = CBCentralManager(delegate: self, queue: Self.bleQueue)
+            centralManager = CBCentralManager(
+                delegate: self,
+                queue: Self.bleQueue,
+                options: [
+                    CBCentralManagerOptionRestoreIdentifierKey: Self.bleRestoreIdentifier,
+                    CBCentralManagerOptionShowPowerAlertKey: true
+                ]
+            )
         } else if centralManager?.state == .poweredOn {
             pollConnectedG7Peripherals()
             let targetUUIDs: [CBUUID]? = showAllBLEDevices ? nil : [
@@ -1915,6 +2058,41 @@ final class GlucoStore: NSObject, ObservableObject {
 }
 
 extension GlucoStore: CBCentralManagerDelegate, CBPeripheralDelegate {
+    nonisolated func centralManager(_ central: CBCentralManager, willRestoreState dict: [String: Any]) {
+        let restoredPeripherals = (dict[CBCentralManagerRestoredStatePeripheralsKey] as? [CBPeripheral]) ?? []
+        Task { @MainActor in
+            let savedTandemStr = UserDefaults.standard.string(forKey: Self.savedTandemUUIDKey)
+            for rawP in restoredPeripherals {
+                let p = self.canonicalPeripheral(rawP)
+                let pName = (p.name ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                let isTandem = Self.isTandemName(pName) || (savedTandemStr == p.identifier.uuidString)
+                if isTandem {
+                    self.tandemPeripherals[p.identifier] = p
+                    if p.state == .connected {
+                        self.discoveredServicePeripherals.insert(p.identifier)
+                        p.discoverServices(nil)
+                    } else if self.g7DirectBLEEnabled {
+                        central.connect(p, options: [
+                            CBConnectPeripheralOptionNotifyOnConnectionKey: true,
+                            CBConnectPeripheralOptionNotifyOnNotificationKey: true
+                        ])
+                    }
+                } else {
+                    self.g7Peripherals[p.identifier] = p
+                    if p.state == .connected {
+                        self.discoveredServicePeripherals.insert(p.identifier)
+                        p.discoverServices(nil)
+                    } else if self.g7DirectBLEEnabled {
+                        central.connect(p, options: [
+                            CBConnectPeripheralOptionNotifyOnConnectionKey: true,
+                            CBConnectPeripheralOptionNotifyOnNotificationKey: true
+                        ])
+                    }
+                }
+            }
+        }
+    }
+
     nonisolated func centralManagerDidUpdateState(_ central: CBCentralManager) {
         let isOn = central.state == .poweredOn
         Task { @MainActor in
@@ -2763,23 +2941,38 @@ extension GlucoStore: CBCentralManagerDelegate, CBPeripheralDelegate {
                 let lastSeq = UInt32(cargo[8]) | (UInt32(cargo[9]) << 8) | (UInt32(cargo[10]) << 16) | (UInt32(cargo[11]) << 24)
                 tandemFirstSeqNum = firstSeq
                 tandemLastSeqNum = lastSeq
-                if tandemHistoryFetchCursor == 0 {
+                if tandemHistoryFetchCursor == 0 || tandemHistoryFetchCursor < firstSeq || tandemHistoryFetchCursor > lastSeq + 1 {
                     if tandemSourceLastUploadedSeq > 0 && tandemSourceLastUploadedSeq >= firstSeq && tandemSourceLastUploadedSeq <= lastSeq {
-                        tandemHistoryFetchCursor = tandemSourceLastUploadedSeq
+                        tandemHistoryFetchCursor = min(lastSeq + 1, tandemSourceLastUploadedSeq + 1)
                     } else {
-                        tandemHistoryFetchCursor = lastSeq > 180 ? (lastSeq - 180) : firstSeq
+                        tandemHistoryFetchCursor = lastSeq > 360 ? (lastSeq - 360) : firstSeq
                     }
                 }
-                let pendingCount = lastSeq > tandemHistoryFetchCursor ? (lastSeq - tandemHistoryFetchCursor) : 0
-                tandemHistorySyncStatus = "t:slim X2 HistoryLog #\(firstSeq)–#\(lastSeq) · \(pendingCount) new BLE logs ready"
+                let pendingCount = lastSeq >= tandemHistoryFetchCursor ? (lastSeq - tandemHistoryFetchCursor + 1) : 0
+                if pendingCount > 0 {
+                    tandemHistorySyncStatus = "t:slim X2 HistoryLog #\(firstSeq)–#\(lastSeq) · Auto-syncing \(pendingCount) new BLE log(s)…"
+                }
             }
 
         case 61: // HistoryLogResponse (2B: status[1], streamId[1])
             if cargo.count >= 2 {
                 let status = cargo[0]
-                if status != 0 {
+                if status == 0 {
+                    historyStreamBusyRetries = 0
+                } else {
                     isSyncingTandemHistory = false
-                    tandemHistorySyncStatus = "HistoryLog stream busy (status=\(status)) · Will retry on next poll"
+                    if historyStreamBusyRetries < 3 {
+                        historyStreamBusyRetries += 1
+                        tandemHistorySyncStatus = "HistoryLog stream busy (status=\(status)) · Retrying (\(historyStreamBusyRetries)/3)…"
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
+                            guard let self, peripheral.state == .connected, !self.isSyncingTandemHistory else { return }
+                            self.startOrContinueTandemHistoryLogSync(on: peripheral)
+                        }
+                    } else {
+                        historyStreamBusyRetries = 0
+                        endHistoryBackgroundTaskIfIdle()
+                        tandemHistorySyncStatus = "HistoryLog stream busy (status=\(status)) · Will retry on next BLE poll"
+                    }
                 }
             }
 
@@ -2806,10 +2999,12 @@ extension GlucoStore: CBCentralManagerDelegate, CBPeripheralDelegate {
         } else {
             tandemRequestInFlight = false
             // Once live telemetry queue finishes, automatically extract any new 26-byte HistoryLog entries over BLE!
-            if tandemLastSeqNum > 0 && !isSyncingTandemHistory && tandemLastSeqNum > tandemHistoryFetchCursor {
+            if tandemLastSeqNum > 0 && !isSyncingTandemHistory && tandemLastSeqNum >= tandemHistoryFetchCursor {
                 startOrContinueTandemHistoryLogSync(on: peripheral)
-            } else if !tandemPendingHistoryUpload.isEmpty {
-                Task { await self.uploadPendingBLEHistoryLogsToBridge() }
+            } else if !tandemPendingHistoryUpload.isEmpty || pendingManualCloudTouch {
+                let forceTouch = pendingManualCloudTouch
+                pendingManualCloudTouch = false
+                Task { await self.uploadPendingBLEHistoryLogsToBridge(forceCloudTouch: forceTouch) }
             }
         }
     }
@@ -2817,9 +3012,12 @@ extension GlucoStore: CBCentralManagerDelegate, CBPeripheralDelegate {
     @MainActor
     func syncTandemHistoryLogsNow() {
         Task {
+            pendingManualCloudTouch = true
             await fetchTandemSourceUploadStatus(forceRefresh: true)
             guard let (_, p) = tandemPeripherals.first(where: { $0.value.state == .connected }) else {
-                tandemHistorySyncStatus = "t:slim X2 not currently connected over BLE — tap 'Read Now' or 'Scan BLE'."
+                pendingManualCloudTouch = false
+                tandemHistorySyncStatus = "t:slim X2 BLE idle — pushing stored logs on TrueNAS Bridge to Tandem Source…"
+                await uploadPendingBLEHistoryLogsToBridge(forceCloudTouch: true)
                 return
             }
             if tandemLastSeqNum == 0 {
@@ -2830,15 +3028,31 @@ extension GlucoStore: CBCentralManagerDelegate, CBPeripheralDelegate {
                 }
                 return
             }
-            // Fetch from Tandem Source lastUploadedEventIndex (or last 200 logs) up to tandemLastSeqNum
-            let minStart = tandemLastSeqNum > 240 ? (tandemLastSeqNum - 240) : tandemFirstSeqNum
-            if tandemSourceLastUploadedSeq > 0 && tandemSourceLastUploadedSeq >= tandemFirstSeqNum && tandemSourceLastUploadedSeq <= tandemLastSeqNum {
-                tandemHistoryFetchCursor = max(minStart, tandemSourceLastUploadedSeq)
-            } else {
-                tandemHistoryFetchCursor = minStart
+            if tandemHistoryFetchCursor == 0 || tandemHistoryFetchCursor < tandemFirstSeqNum {
+                let minStart = tandemLastSeqNum > 360 ? (tandemLastSeqNum - 360) : tandemFirstSeqNum
+                if tandemSourceLastUploadedSeq > 0 && tandemSourceLastUploadedSeq >= tandemFirstSeqNum && tandemSourceLastUploadedSeq <= tandemLastSeqNum {
+                    tandemHistoryFetchCursor = max(minStart, tandemSourceLastUploadedSeq + 1)
+                } else {
+                    tandemHistoryFetchCursor = minStart
+                }
             }
             isSyncingTandemHistory = false
             startOrContinueTandemHistoryLogSync(on: p)
+        }
+    }
+
+    @MainActor
+    private func finishHistorySyncCycle(on peripheral: CBPeripheral) {
+        isSyncingTandemHistory = false
+        let forceTouch = pendingManualCloudTouch
+        pendingManualCloudTouch = false
+        let runLiveStatus = pendingLiveStatusAfterHistorySync
+        pendingLiveStatusAfterHistorySync = false
+        Task { @MainActor in
+            await self.uploadPendingBLEHistoryLogsToBridge(forceCloudTouch: forceTouch)
+            if runLiveStatus && peripheral.state == .connected {
+                self.requestTandemLiveStatus(on: peripheral)
+            }
         }
     }
 
@@ -2850,20 +3064,23 @@ extension GlucoStore: CBCentralManagerDelegate, CBPeripheralDelegate {
               !tandemRequestInFlight,
               tandemLastSeqNum > 0 else {
             isSyncingTandemHistory = false
+            endHistoryBackgroundTaskIfIdle()
             return
         }
 
         let startSeq = max(tandemFirstSeqNum, tandemHistoryFetchCursor)
         let targetEnd = tandemLastSeqNum
         guard startSeq <= targetEnd else {
-            isSyncingTandemHistory = false
-            Task { await self.uploadPendingBLEHistoryLogsToBridge() }
+            finishHistorySyncCycle(on: peripheral)
             return
         }
 
-        // Cap each HistoryLogRequest (opCode 60) batch at 15 entries (~400 bytes across 5 stream notifications)
+        beginHistoryBackgroundTask()
+        historySyncStartedAt = Date()
+
+        // Request up to 8 entries per opCode 60 batch (8 * 26B = 208B < 255B cargo limit, avoids BLE stream drops)
         let remaining = Int(targetEnd - startSeq + 1)
-        let batchCount = min(15, max(1, remaining))
+        let batchCount = min(8, max(1, remaining))
         isSyncingTandemHistory = true
         tandemHistoryFetchEnd = targetEnd
         tandemHistoryExpectedInBatch = batchCount
@@ -2883,27 +3100,26 @@ extension GlucoStore: CBCentralManagerDelegate, CBPeripheralDelegate {
         tandemTxId = tandemTxId &+ 1
         let pkts = Self.makeTandemPackets(opCode: 60, txId: tx, cargo: cargo)
         let wType: CBCharacteristicWriteType = ch.properties.contains(.write) ? .withResponse : .withoutResponse
-        tandemHistorySyncStatus = "Reading t:slim X2 BLE HistoryLog #\(startSeq)–#\(startSeq + UInt32(batchCount) - 1) of #\(targetEnd)…"
+        tandemHistorySyncStatus = "Auto-reading t:slim X2 BLE HistoryLog #\(startSeq)–#\(startSeq + UInt32(batchCount) - 1) of #\(targetEnd)…"
         for pkt in pkts {
             peripheral.writeValue(pkt, for: ch, type: wType)
         }
 
         // Safety timeout in case a BLE stream notification drops
-        DispatchQueue.main.asyncAfter(deadline: .now() + 2.2) { [weak self] in
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3.2) { [weak self] in
             guard let self, self.tandemHistoryBatchGen == gen, self.isSyncingTandemHistory else { return }
             if self.tandemHistoryReceivedInBatch > 0 {
-                self.tandemHistoryFetchCursor = startSeq + UInt32(self.tandemHistoryReceivedInBatch)
+                let nextCursor = startSeq + UInt32(self.tandemHistoryReceivedInBatch)
+                if nextCursor > self.tandemHistoryFetchCursor {
+                    self.tandemHistoryFetchCursor = nextCursor
+                }
                 if self.tandemHistoryFetchCursor <= self.tandemLastSeqNum {
                     self.startOrContinueTandemHistoryLogSync(on: peripheral)
                 } else {
-                    self.isSyncingTandemHistory = false
-                    Task { await self.uploadPendingBLEHistoryLogsToBridge() }
+                    self.finishHistorySyncCycle(on: peripheral)
                 }
             } else {
-                self.isSyncingTandemHistory = false
-                if !self.tandemPendingHistoryUpload.isEmpty {
-                    Task { await self.uploadPendingBLEHistoryLogsToBridge() }
-                }
+                self.finishHistorySyncCycle(on: peripheral)
             }
         }
     }
@@ -3014,14 +3230,18 @@ extension GlucoStore: CBCentralManagerDelegate, CBPeripheralDelegate {
         if tandemHistoryReceivedInBatch >= tandemHistoryExpectedInBatch {
             if tandemHistoryFetchCursor <= tandemLastSeqNum && tandemPendingHistoryUpload.count < 120 {
                 startOrContinueTandemHistoryLogSync(on: peripheral)
-            } else {
+            } else if tandemHistoryFetchCursor <= tandemLastSeqNum {
                 isSyncingTandemHistory = false
-                Task {
-                    await self.uploadPendingBLEHistoryLogsToBridge()
+                Task { @MainActor in
+                    await self.uploadPendingBLEHistoryLogsToBridge(forceCloudTouch: false)
                     if self.tandemHistoryFetchCursor <= self.tandemLastSeqNum {
                         self.startOrContinueTandemHistoryLogSync(on: peripheral)
+                    } else {
+                        self.finishHistorySyncCycle(on: peripheral)
                     }
                 }
+            } else {
+                finishHistorySyncCycle(on: peripheral)
             }
         }
     }
@@ -3164,7 +3384,11 @@ extension GlucoStore: CBCentralManagerDelegate, CBPeripheralDelegate {
         if charUUID == Self.tandemQualifyingEventsCharUUID {
             Task { @MainActor in
                 let p = self.canonicalPeripheral(peripheral)
-                self.requestTandemLiveStatus(on: p)
+                if self.isSyncingTandemHistory && Date().timeIntervalSince(self.historySyncStartedAt) < 25 {
+                    self.pendingLiveStatusAfterHistorySync = true
+                } else {
+                    self.requestTandemLiveStatus(on: p)
+                }
             }
             return
         }

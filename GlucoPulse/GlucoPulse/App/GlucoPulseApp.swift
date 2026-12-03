@@ -1,8 +1,25 @@
+import BackgroundTasks
 import SwiftUI
 
 @main
 struct GlucoPulseApp: App {
-    @StateObject private var store = GlucoStore()
+    @StateObject private var store = GlucoStore.shared
+    @Environment(\.scenePhase) private var scenePhase
+
+    init() {
+        BGTaskScheduler.shared.register(
+            forTaskWithIdentifier: GlucoStore.bgRefreshTaskIdentifier,
+            using: nil
+        ) { task in
+            guard let refreshTask = task as? BGAppRefreshTask else {
+                task.setTaskCompleted(success: false)
+                return
+            }
+            Task { @MainActor in
+                await GlucoStore.shared.handleBackgroundAppRefresh(refreshTask)
+            }
+        }
+    }
 
     var body: some Scene {
         WindowGroup {
@@ -27,6 +44,18 @@ struct GlucoPulseApp: App {
             .preferredColorScheme(.dark)
             .task {
                 await store.refreshAll()
+            }
+            .onChange(of: scenePhase) { _, newPhase in
+                switch newPhase {
+                case .active:
+                    Task { @MainActor in
+                        await store.handleAppBecameActive()
+                    }
+                case .background:
+                    store.handleAppEnteredBackground()
+                default:
+                    break
+                }
             }
         }
     }

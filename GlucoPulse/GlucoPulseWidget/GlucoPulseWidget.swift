@@ -1,212 +1,227 @@
-import WidgetKit
 import SwiftUI
-import AppIntents
+import WidgetKit
 
-// MARK: - Configuration (long-press the widget -> Edit Widget)
+// MARK: - Live Nightscout + Shared Keychain Widget Client
 
-enum GlucoseUnitChoice: String, AppEnum {
-    case mmolL
-    case mgdL
+enum GlucoWidgetNetwork {
+    static var accessGroup: String { GlucoSharedBridge.defaultAccessGroup }
 
-    static var typeDisplayRepresentation: TypeDisplayRepresentation = "Glucose unit"
-    static var caseDisplayRepresentations: [GlucoseUnitChoice: DisplayRepresentation] = [
-        .mmolL: "mmol/L",
-        .mgdL: "mg/dL"
-    ]
-}
-
-struct GlucoseConfigIntent: WidgetConfigurationIntent {
-    static var title: LocalizedStringResource = "GlucoPulse T1D"
-    static var description = IntentDescription("Live Dexcom G7 glucose, trend, 3h/6h graph, and Tandem t:slim X2 IOB telemetry.")
-
-    @Parameter(title: "Nightscout address", default: "https://glucopulse.nas-server.co.uk")
-    var nightscoutURL: String
-
-    @Parameter(title: "Unit", default: .mmolL)
-    var unit: GlucoseUnitChoice
-
-    @Parameter(title: "Low below (mmol/L)", default: 3.9)
-    var lowMmol: Double
-
-    @Parameter(title: "High above (mmol/L)", default: 10.0)
-    var highMmol: Double
-
-    init() {}
-}
-
-// MARK: - Data Models
-
-struct Reading: Identifiable, Codable {
-    let id: Double          // milliseconds since 1970
-    let date: Date
-    let mgdl: Double
-    let direction: String
-}
-
-struct PumpSnapshot: Codable {
-    var iobUnits: Double = 0
-    var activeBasalRate: Double = 0
-    var reservoirUnits: Double = 0
-    var batteryPercent: Int = 0
-    var controlIQMode: String = ""
-    var lastBolusUnits: Double = 0
-    var hasTelemetry: Bool {
-        iobUnits > 0 || activeBasalRate > 0 || reservoirUnits > 0 || batteryPercent > 0
-    }
-}
-
-enum GlucoseFetchError: Error {
-    case badAddress
-    case badResponse
-}
-
-enum NightscoutClient {
-    private static let cachedReadingsKey = "glucopulse.widget.cachedReadings"
-    private static let cachedPumpKey = "glucopulse.widget.cachedPump"
-
-    static func saveCache(readings: [Reading], pump: PumpSnapshot) {
-        if !readings.isEmpty, let data = try? JSONEncoder().encode(readings) {
-            UserDefaults.standard.set(data, forKey: cachedReadingsKey)
-        }
-        if pump.hasTelemetry, let pdata = try? JSONEncoder().encode(pump) {
-            UserDefaults.standard.set(pdata, forKey: cachedPumpKey)
-        }
-    }
-
-    static func loadCachedReadings() -> [Reading] {
-        guard let data = UserDefaults.standard.data(forKey: cachedReadingsKey),
-              let arr = try? JSONDecoder().decode([Reading].self, from: data) else { return [] }
-        return arr
-    }
-
-    static func loadCachedPump() -> PumpSnapshot {
-        guard let data = UserDefaults.standard.data(forKey: cachedPumpKey),
-              let p = try? JSONDecoder().decode(PumpSnapshot.self, from: data) else { return PumpSnapshot() }
-        return p
-    }
+    private static let session: URLSession = {
+        let cfg = URLSessionConfiguration.ephemeral
+        cfg.timeoutIntervalForRequest = 4.0
+        cfg.timeoutIntervalForResource = 4.5
+        cfg.requestCachePolicy = .reloadIgnoringLocalCacheData
+        cfg.urlCache = nil
+        return URLSession(configuration: cfg)
+    }()
 
     static func normalizeBase(_ raw: String) -> String {
         var b = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         if b.isEmpty || b.contains("100.85.127.42") || b.contains("100.64.0.4") || b.contains("glucopulse.nas-server.co.uk") {
             return "https://glucopulse.nas-server.co.uk"
         }
-        if !b.contains("://") { b = "http://" + b }
+        if !b.contains("://") { b = "https://" + b }
         while b.hasSuffix("/") { b.removeLast() }
         return b
     }
 
-    static func bridgeBase(from nsBase: String) -> String {
-        if nsBase.contains("glucopulse.nas-server.co.uk") || nsBase.contains("100.85.127.42") || nsBase.contains("100.64.0.4") {
-            return "https://glucopulse.nas-server.co.uk"
-        }
-        if nsBase.hasSuffix(":1338") {
-            return nsBase
-        }
-        if nsBase.hasSuffix(":1337") {
-            return String(nsBase.dropLast(5)) + ":1338"
-        }
-        return "https://glucopulse.nas-server.co.uk"
-    }
-
-    static func recent(base: String, count: Int = 72) async throws -> [Reading] {
-        let b = normalizeBase(base)
-        guard let url = URL(string: "\(b)/api/v1/entries.json?count=\(count)") else {
-            throw GlucoseFetchError.badAddress
-        }
-        var req = URLRequest(url: url, timeoutInterval: 8)
-        req.setValue("GlucoPulseWidget/2.4", forHTTPHeaderField: "User-Agent")
-        let (data, resp) = try await URLSession.shared.data(for: req)
-        guard let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
-            throw GlucoseFetchError.badResponse
-        }
-        guard let arr = try JSONSerialization.jsonObject(with: data) as? [[String: Any]] else {
-            throw GlucoseFetchError.badResponse
-        }
-        var out: [Reading] = []
-        for e in arr {
-            guard let sgv = (e["sgv"] as? NSNumber)?.doubleValue,
-                  let ms = (e["date"] as? NSNumber)?.doubleValue,
-                  sgv > 0 else { continue }
-            let dir = (e["direction"] as? String) ?? "Flat"
-            out.append(Reading(id: ms, date: Date(timeIntervalSince1970: ms / 1000.0), mgdl: sgv, direction: dir))
-        }
-        return out.sorted { $0.date < $1.date }
-    }
-
-    static func fetchPump(base: String) async -> PumpSnapshot {
-        let b = normalizeBase(base)
-        let bridge = bridgeBase(from: b)
-        var snap = PumpSnapshot()
-
-        // 1. Try direct BLE pump telemetry cached on TrueNAS Bridge (:1338/api/ble-devicestatus)
-        if let bridgeURL = URL(string: "\(bridge)/api/ble-devicestatus") {
-            var req = URLRequest(url: bridgeURL, timeoutInterval: 5)
-            req.setValue("GlucoPulseWidget/2.4", forHTTPHeaderField: "User-Agent")
-            if let (data, resp) = try? await URLSession.shared.data(for: req),
-               let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode),
-               let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-               !json.isEmpty {
-                snap.iobUnits = (json["iobUnits"] as? NSNumber)?.doubleValue ?? 0
-                snap.activeBasalRate = (json["activeBasalRate"] as? NSNumber)?.doubleValue ?? 0
-                snap.reservoirUnits = (json["reservoirUnits"] as? NSNumber)?.doubleValue ?? 0
-                snap.batteryPercent = (json["batteryPercent"] as? NSNumber)?.intValue ?? 0
-                snap.controlIQMode = (json["controlIQMode"] as? String) ?? "Control-IQ"
-                snap.lastBolusUnits = (json["lastBolusUnits"] as? NSNumber)?.doubleValue ?? 0
-                if snap.hasTelemetry { return snap }
+    static func deduplicateReadings(_ items: [GlucoSharedReading]) -> [GlucoSharedReading] {
+        let sorted = items.sorted { $0.date < $1.date }
+        var result: [GlucoSharedReading] = []
+        for item in sorted {
+            if let last = result.last, item.date.timeIntervalSince(last.date) < 120 {
+                // Keep the latest reading in the same 2-minute window
+                result[result.count - 1] = item
+            } else {
+                result.append(item)
             }
         }
+        return Array(result.suffix(96))
+    }
 
-        // 2. Fallback to Nightscout /api/v1/devicestatus.json
-        if let nsURL = URL(string: "\(b)/api/v1/devicestatus.json?count=3") {
-            var req = URLRequest(url: nsURL, timeoutInterval: 5)
-            req.setValue("GlucoPulseWidget/2.4", forHTTPHeaderField: "User-Agent")
-            if let (data, resp) = try? await URLSession.shared.data(for: req),
-               let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode),
-               let arr = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] {
+    static func fetchEntry(completion: @escaping (GlucoseWidgetEntry) -> Void) {
+        let now = Date()
+        let cachedSnap = GlucoSharedBridge.load(accessGroup: accessGroup)
+        let isMmolL = cachedSnap?.isMmolL ?? true
+        let lowMgdL = Double(cachedSnap?.lowMgdL ?? 70)
+        let highMgdL = Double(cachedSnap?.highMgdL ?? 198)
+        let base = normalizeBase(cachedSnap?.nightscoutURL ?? "https://glucopulse.nas-server.co.uk")
+
+        let group = DispatchGroup()
+        let lock = NSLock()
+        var netReadings: [GlucoSharedReading] = []
+        var netPump: GlucoSharedPump?
+        var nsFallbackPump: GlucoSharedPump?
+
+        // 1. Fetch 6+ hours of SGV readings
+        if let sgvURL = URL(string: "\(base)/api/v1/entries/sgv.json?count=210") {
+            group.enter()
+            var req = URLRequest(url: sgvURL)
+            req.setValue("application/json", forHTTPHeaderField: "Accept")
+            req.setValue("close", forHTTPHeaderField: "Connection")
+            session.dataTask(with: req) { data, resp, _ in
+                defer { group.leave() }
+                guard let data,
+                      let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode),
+                      let arr = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] else { return }
+                var parsed: [GlucoSharedReading] = []
+                for e in arr {
+                    guard let sgv = (e["sgv"] as? NSNumber)?.doubleValue,
+                          let ms = (e["date"] as? NSNumber)?.doubleValue,
+                          sgv > 20 else { continue }
+                    let dir = (e["direction"] as? String) ?? "Flat"
+                    parsed.append(GlucoSharedReading(id: ms, date: Date(timeIntervalSince1970: ms / 1000.0), mgdl: sgv, direction: dir))
+                }
+                lock.lock()
+                netReadings = parsed
+                lock.unlock()
+            }.resume()
+        }
+
+        // 2. Fetch live Tandem BLE pump telemetry from TrueNAS Bridge
+        if let blePumpURL = URL(string: "\(base)/api/ble-devicestatus") {
+            group.enter()
+            var req = URLRequest(url: blePumpURL)
+            req.setValue("application/json", forHTTPHeaderField: "Accept")
+            req.setValue("close", forHTTPHeaderField: "Connection")
+            session.dataTask(with: req) { data, resp, _ in
+                defer { group.leave() }
+                guard let data,
+                      let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode),
+                      let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                      !json.isEmpty else { return }
+                var p = GlucoSharedPump()
+                p.iobUnits = (json["iobUnits"] as? NSNumber)?.doubleValue ?? 0
+                p.activeBasalRate = (json["activeBasalRate"] as? NSNumber)?.doubleValue ?? 0
+                p.scheduledBasalRate = (json["scheduledBasalRate"] as? NSNumber)?.doubleValue ?? 0
+                p.reservoirUnits = (json["reservoirUnits"] as? NSNumber)?.doubleValue ?? 0
+                p.batteryPercent = (json["batteryPercent"] as? NSNumber)?.intValue ?? 0
+                p.controlIQMode = (json["controlIQMode"] as? String) ?? "Control-IQ"
+                p.lastBolusUnits = (json["lastBolusUnits"] as? NSNumber)?.doubleValue ?? 0
+                if let tsStr = json["created_at"] as? String,
+                   let dt = ISO8601DateFormatter().date(from: tsStr) {
+                    p.updatedAt = dt
+                } else {
+                    p.updatedAt = now
+                }
+                if p.hasTelemetry {
+                    lock.lock()
+                    netPump = p
+                    lock.unlock()
+                }
+            }.resume()
+        }
+
+        // 3. Parallel fallback to Nightscout /api/v1/devicestatus.json
+        if let nsPumpURL = URL(string: "\(base)/api/v1/devicestatus.json?count=2") {
+            group.enter()
+            var req = URLRequest(url: nsPumpURL)
+            req.setValue("application/json", forHTTPHeaderField: "Accept")
+            req.setValue("close", forHTTPHeaderField: "Connection")
+            session.dataTask(with: req) { data, resp, _ in
+                defer { group.leave() }
+                guard let data,
+                      let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode),
+                      let arr = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] else { return }
                 for entry in arr {
                     if let pump = entry["pump"] as? [String: Any] {
+                        var p = GlucoSharedPump()
                         if let iobDict = pump["iob"] as? [String: Any] {
-                            snap.iobUnits = (iobDict["bolusiob"] as? NSNumber)?.doubleValue
+                            p.iobUnits = (iobDict["bolusiob"] as? NSNumber)?.doubleValue
                                 ?? (iobDict["iob"] as? NSNumber)?.doubleValue ?? 0
                         }
-                        snap.reservoirUnits = (pump["reservoir"] as? NSNumber)?.doubleValue ?? 0
+                        p.reservoirUnits = (pump["reservoir"] as? NSNumber)?.doubleValue ?? 0
                         if let batt = pump["battery"] as? [String: Any] {
-                            snap.batteryPercent = (batt["percent"] as? NSNumber)?.intValue ?? 0
+                            p.batteryPercent = (batt["percent"] as? NSNumber)?.intValue ?? 0
                         }
                         if let st = pump["status"] as? [String: Any] {
-                            snap.controlIQMode = (st["status"] as? String) ?? "Control-IQ"
-                            snap.activeBasalRate = (st["activeBasalRate"] as? NSNumber)?.doubleValue ?? 0
+                            p.controlIQMode = (st["status"] as? String) ?? "Control-IQ"
+                            p.activeBasalRate = (st["activeBasalRate"] as? NSNumber)?.doubleValue ?? 0
                         }
-                        if snap.hasTelemetry { return snap }
+                        p.updatedAt = now
+                        if p.hasTelemetry {
+                            lock.lock()
+                            nsFallbackPump = p
+                            lock.unlock()
+                            break
+                        }
                     }
                 }
-            }
+            }.resume()
         }
 
-        return loadCachedPump()
+        group.notify(queue: .global(qos: .userInitiated)) {
+            let combinedRaw = (cachedSnap?.readings ?? []) + netReadings
+            let finalReadings = deduplicateReadings(combinedRaw)
+
+            let finalPump: GlucoSharedPump
+            if let np = netPump, np.hasTelemetry {
+                if let cp = cachedSnap?.pump, cp.hasTelemetry, cp.updatedAt > np.updatedAt {
+                    finalPump = cp
+                } else {
+                    finalPump = np
+                }
+            } else if let cp = cachedSnap?.pump, cp.hasTelemetry {
+                finalPump = cp
+            } else if let fp = nsFallbackPump, fp.hasTelemetry {
+                finalPump = fp
+            } else {
+                finalPump = GlucoSharedPump()
+            }
+
+            if !finalReadings.isEmpty || finalPump.hasTelemetry {
+                let updatedSnap = GlucoSharedSnapshot(
+                    updatedAt: now,
+                    isMmolL: isMmolL,
+                    lowMgdL: Int(lowMgdL),
+                    highMgdL: Int(highMgdL),
+                    nightscoutURL: base,
+                    readings: finalReadings,
+                    pump: finalPump
+                )
+                GlucoSharedBridge.save(updatedSnap, accessGroup: accessGroup)
+            }
+
+            let entry = GlucoseWidgetEntry(
+                date: now,
+                isMmolL: isMmolL,
+                lowMgdl: lowMgdL,
+                highMgdl: highMgdL,
+                readings: finalReadings,
+                pump: finalPump,
+                errorText: finalReadings.isEmpty ? "Syncing live G7 / Nightscout…" : nil
+            )
+            completion(entry)
+        }
     }
 }
 
-struct GlucoseEntry: TimelineEntry {
+// MARK: - Timeline Entry
+
+struct GlucoseWidgetEntry: TimelineEntry {
     let date: Date
-    let configuration: GlucoseConfigIntent
-    let readings: [Reading]
-    let pump: PumpSnapshot
+    let isMmolL: Bool
+    let lowMgdl: Double
+    let highMgdl: Double
+    let readings: [GlucoSharedReading]
+    let pump: GlucoSharedPump
     let errorText: String?
 
-    var latest: Reading? { readings.last }
+    var latest: GlucoSharedReading? { readings.last }
 
-    var previous: Reading? {
+    var previous: GlucoSharedReading? {
         guard let l = latest else { return nil }
-        return readings.reversed().first { l.date.timeIntervalSince($0.date) >= 180 && l.date.timeIntervalSince($0.date) <= 900 }
+        return readings.reversed().first {
+            let dt = l.date.timeIntervalSince($0.date)
+            return dt >= 150 && dt <= 960
+        }
     }
 
     var deltaText: String {
         guard let l = latest, let p = previous else { return "" }
         let diffMgdl = l.mgdl - p.mgdl
-        if configuration.unit == .mmolL {
-            let diffMmol = diffMgdl / 18.0182
-            return String(format: "%+.1f", diffMmol)
+        if isMmolL {
+            return String(format: "%+.1f", diffMgdl / 18.0182)
         } else {
             return String(format: "%+.0f", diffMgdl)
         }
@@ -214,7 +229,7 @@ struct GlucoseEntry: TimelineEntry {
 
     var isStale: Bool {
         guard let l = latest else { return true }
-        return date.timeIntervalSince(l.date) > 15 * 60
+        return date.timeIntervalSince(l.date) > 18 * 60
     }
 
     var agoText: String {
@@ -223,10 +238,7 @@ struct GlucoseEntry: TimelineEntry {
         return m < 1 ? "now" : "\(m)m ago"
     }
 
-    var unitText: String { configuration.unit == .mmolL ? "mmol/L" : "mg/dL" }
-
-    var lowMgdl: Double { configuration.lowMmol * 18.0182 }
-    var highMgdl: Double { configuration.highMmol * 18.0182 }
+    var unitText: String { isMmolL ? "mmol/L" : "mg/dL" }
 
     var timeInRangePercent: Int {
         guard !readings.isEmpty else { return 0 }
@@ -240,14 +252,14 @@ struct GlucoseEntry: TimelineEntry {
         return valueText(avg)
     }
 
-    func readings(lastHours: Double) -> [Reading] {
+    func readings(lastHours: Double) -> [GlucoSharedReading] {
         let cutoff = (latest?.date ?? date).addingTimeInterval(-lastHours * 3600)
         let sub = readings.filter { $0.date >= cutoff }
         return sub.isEmpty ? Array(readings.suffix(36)) : sub
     }
 
     func valueText(_ mgdl: Double) -> String {
-        if configuration.unit == .mmolL {
+        if isMmolL {
             return String(format: "%.1f", mgdl / 18.0182)
         }
         return String(format: "%.0f", mgdl)
@@ -266,74 +278,74 @@ struct GlucoseEntry: TimelineEntry {
         }
     }
 
-    func color(for r: Reading) -> Color {
-        if isStale { return .gray }
-        let mmol = r.mgdl / 18.0182
-        if mmol < 3.0 || mmol > 13.9 { return Color(red: 0.96, green: 0.24, blue: 0.32) }
-        if r.mgdl < lowMgdl { return Color(red: 0.98, green: 0.36, blue: 0.36) }
+    func color(for r: GlucoSharedReading) -> Color {
+        if isStale { return Color(white: 0.65) }
+        if r.mgdl <= 54 { return Color(red: 0.92, green: 0.16, blue: 0.26) }
+        if r.mgdl < lowMgdl { return Color(red: 0.98, green: 0.34, blue: 0.36) }
         if r.mgdl > highMgdl { return Color(red: 0.98, green: 0.68, blue: 0.16) }
         return Color(red: 0.18, green: 0.86, blue: 0.48)
     }
 
-    static func sample(_ config: GlucoseConfigIntent) -> GlucoseEntry {
+    static func sample() -> GlucoseWidgetEntry {
+        if let snap = GlucoSharedBridge.load(), !snap.readings.isEmpty {
+            return GlucoseWidgetEntry(
+                date: Date(),
+                isMmolL: snap.isMmolL,
+                lowMgdl: Double(snap.lowMgdL),
+                highMgdl: Double(snap.highMgdL),
+                readings: snap.readings,
+                pump: snap.pump,
+                errorText: nil
+            )
+        }
         let now = Date()
-        var rs: [Reading] = []
+        var rs: [GlucoSharedReading] = []
         for i in 0..<36 {
             let t = now.addingTimeInterval(Double(i - 35) * 300)
-            let v = 122.0 + 28.0 * sin(Double(i) / 5.0)
-            rs.append(Reading(id: t.timeIntervalSince1970 * 1000, date: t, mgdl: v, direction: "Flat"))
+            let v = 124.0 + 24.0 * sin(Double(i) / 5.0)
+            rs.append(GlucoSharedReading(id: t.timeIntervalSince1970 * 1000, date: t, mgdl: v, direction: "Flat"))
         }
-        let pump = PumpSnapshot(iobUnits: 1.45, activeBasalRate: 0.85, reservoirUnits: 152, batteryPercent: 85, controlIQMode: "Control-IQ Active", lastBolusUnits: 2.8)
-        return GlucoseEntry(date: now, configuration: config, readings: rs, pump: pump, errorText: nil)
+        let pump = GlucoSharedPump(
+            iobUnits: 1.65,
+            activeBasalRate: 0.95,
+            scheduledBasalRate: 0.85,
+            reservoirUnits: 152,
+            batteryPercent: 85,
+            controlIQMode: "Control-IQ Active",
+            lastBolusUnits: 2.8,
+            updatedAt: now
+        )
+        return GlucoseWidgetEntry(date: now, isMmolL: true, lowMgdl: 70, highMgdl: 198, readings: rs, pump: pump, errorText: nil)
     }
 }
 
-// MARK: - Provider
+// MARK: - Static TimelineProvider (Zero AppIntents / linkd Failures)
 
-struct GlucoseProvider: AppIntentTimelineProvider {
-    typealias Intent = GlucoseConfigIntent
-    typealias Entry = GlucoseEntry
-
-    func placeholder(in context: Context) -> GlucoseEntry {
-        GlucoseEntry.sample(GlucoseConfigIntent())
+struct GlucoseStaticProvider: TimelineProvider {
+    func placeholder(in context: Context) -> GlucoseWidgetEntry {
+        GlucoseWidgetEntry.sample()
     }
 
-    func snapshot(for configuration: GlucoseConfigIntent, in context: Context) async -> GlucoseEntry {
-        if context.isPreview { return GlucoseEntry.sample(configuration) }
-        return await load(configuration)
+    func getSnapshot(in context: Context, completion: @escaping (GlucoseWidgetEntry) -> Void) {
+        if context.isPreview, let cached = GlucoSharedBridge.load(), !cached.readings.isEmpty {
+            completion(GlucoseWidgetEntry(
+                date: Date(),
+                isMmolL: cached.isMmolL,
+                lowMgdl: Double(cached.lowMgdL),
+                highMgdl: Double(cached.highMgdL),
+                readings: cached.readings,
+                pump: cached.pump,
+                errorText: nil
+            ))
+            return
+        }
+        GlucoWidgetNetwork.fetchEntry { completion($0) }
     }
 
-    func timeline(for configuration: GlucoseConfigIntent, in context: Context) async -> Timeline<GlucoseEntry> {
-        let entry = await load(configuration)
-        let next = Date().addingTimeInterval(5 * 60)
-        return Timeline(entries: [entry], policy: .after(next))
-    }
-
-    private func load(_ config: GlucoseConfigIntent) async -> GlucoseEntry {
-        let now = Date()
-        async let pumpTask = NightscoutClient.fetchPump(base: config.nightscoutURL)
-        do {
-            let rs = try await NightscoutClient.recent(base: config.nightscoutURL, count: 72)
-            let pump = await pumpTask
-            NightscoutClient.saveCache(readings: rs, pump: pump)
-            let finalReadings = rs.isEmpty ? NightscoutClient.loadCachedReadings() : rs
-            return GlucoseEntry(
-                date: now,
-                configuration: config,
-                readings: finalReadings,
-                pump: pump,
-                errorText: finalReadings.isEmpty ? "Waiting for G7 BLE / Nightscout" : nil
-            )
-        } catch {
-            let cached = NightscoutClient.loadCachedReadings()
-            let pump = await pumpTask
-            return GlucoseEntry(
-                date: now,
-                configuration: config,
-                readings: cached,
-                pump: pump,
-                errorText: cached.isEmpty ? "Offline · Check Tailscale / Nightscout" : nil
-            )
+    func getTimeline(in context: Context, completion: @escaping (Timeline<GlucoseWidgetEntry>) -> Void) {
+        GlucoWidgetNetwork.fetchEntry { entry in
+            let next = Calendar.current.date(byAdding: .minute, value: 5, to: Date()) ?? Date().addingTimeInterval(300)
+            completion(Timeline(entries: [entry], policy: .after(next)))
         }
     }
 }
@@ -341,7 +353,7 @@ struct GlucoseProvider: AppIntentTimelineProvider {
 // MARK: - Sparkline View
 
 struct Sparkline: View {
-    let readings: [Reading]
+    let readings: [GlucoSharedReading]
     let lowMgdl: Double
     let highMgdl: Double
     let lineColor: Color
@@ -393,13 +405,15 @@ struct Sparkline: View {
     }
 }
 
-// MARK: - Widget Views
+// MARK: - Primary CGM + Pump Widget Views
 
 struct GlucoseWidgetView: View {
     @Environment(\.widgetFamily) var family
-    let entry: GlucoseEntry
+    let entry: GlucoseWidgetEntry
 
-    private let cyanColor = Color(red: 0.45, green: 0.78, blue: 0.96)
+    private let cyanColor = Color(red: 0.62, green: 0.78, blue: 0.94)
+    private let boneColor = Color(red: 0.94, green: 0.89, blue: 0.88)
+    private let ashColor = Color(red: 0.64, green: 0.55, blue: 0.57)
 
     var body: some View {
         switch family {
@@ -420,11 +434,11 @@ struct GlucoseWidgetView: View {
 
     private var noData: some View {
         VStack(alignment: .leading, spacing: 3) {
-            Text("GlucoPulse").font(.caption.weight(.bold)).foregroundStyle(.secondary)
-            Text("No reading").font(.headline).foregroundStyle(.white)
-            Text(entry.errorText ?? "Open GlucoPulse to sync")
+            Text("GLUCOPULSE").font(.system(size: 10, weight: .heavy, design: .serif)).foregroundStyle(ashColor)
+            Text("Syncing…").font(.system(size: 16, weight: .bold, design: .serif)).foregroundStyle(boneColor)
+            Text(entry.errorText ?? "Connecting to TrueNAS Nightscout")
                 .font(.caption2)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(ashColor)
                 .lineLimit(2)
         }
     }
@@ -435,41 +449,35 @@ struct GlucoseWidgetView: View {
                 Circle()
                     .fill(entry.isStale ? Color.yellow : Color.green)
                     .frame(width: 6, height: 6)
-                Text("DEXCOM G7")
-                    .font(.system(size: 10, weight: .bold, design: .rounded))
-                    .foregroundStyle(.secondary)
+                Text("GLUCOPULSE")
+                    .font(.system(size: 9, weight: .heavy, design: .serif))
+                    .foregroundStyle(ashColor)
                 Spacer()
                 Text(entry.agoText)
                     .font(.system(size: 10, weight: .medium, design: .rounded))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(ashColor)
             }
 
             if let l = entry.latest {
                 HStack(alignment: .firstTextBaseline, spacing: 3) {
                     Text(entry.valueText(l.mgdl))
-                        .font(.system(size: 38, weight: .black, design: .rounded))
+                        .font(.system(size: 36, weight: .black, design: .serif))
                         .minimumScaleFactor(0.6)
                         .lineLimit(1)
                     Text(entry.arrow(l.direction))
-                        .font(.system(size: 22, weight: .bold))
+                        .font(.system(size: 21, weight: .bold))
                 }
                 .foregroundStyle(entry.color(for: l))
 
                 HStack(spacing: 4) {
-                    if !entry.deltaText.isEmpty {
-                        Text("\(entry.deltaText) \(entry.unitText)")
-                            .font(.system(size: 11, weight: .semibold, design: .rounded))
-                            .foregroundStyle(.white.opacity(0.85))
-                    } else {
-                        Text(entry.unitText)
-                            .font(.system(size: 11, weight: .semibold, design: .rounded))
-                            .foregroundStyle(.secondary)
-                    }
+                    Text(entry.deltaText.isEmpty ? entry.unitText : "\(entry.deltaText) \(entry.unitText)")
+                        .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                        .foregroundStyle(boneColor.opacity(0.9))
                     Spacer()
                 }
 
                 Sparkline(
-                    readings: entry.readings(lastHours: 2.0),
+                    readings: entry.readings(lastHours: 2.5),
                     lowMgdl: entry.lowMgdl,
                     highMgdl: entry.highMgdl,
                     lineColor: entry.color(for: l)
@@ -483,13 +491,13 @@ struct GlucoseWidgetView: View {
                             .font(.system(size: 8))
                             .foregroundStyle(cyanColor)
                         Text(String(format: "IOB %.2fU", entry.pump.iobUnits))
-                            .font(.system(size: 10, weight: .bold, design: .rounded))
+                            .font(.system(size: 10, weight: .bold, design: .monospaced))
                             .foregroundStyle(cyanColor)
                         Spacer()
                         if entry.pump.batteryPercent > 0 {
                             Text("\(entry.pump.batteryPercent)%")
-                                .font(.system(size: 9, weight: .semibold, design: .rounded))
-                                .foregroundStyle(.secondary)
+                                .font(.system(size: 9, weight: .semibold, design: .monospaced))
+                                .foregroundStyle(ashColor)
                         }
                     }
                 }
@@ -509,14 +517,14 @@ struct GlucoseWidgetView: View {
                         .fill(entry.isStale ? Color.yellow : Color.green)
                         .frame(width: 6, height: 6)
                     Text("GLUCOPULSE")
-                        .font(.system(size: 10, weight: .bold, design: .rounded))
-                        .foregroundStyle(.secondary)
+                        .font(.system(size: 10, weight: .heavy, design: .serif))
+                        .foregroundStyle(ashColor)
                 }
 
                 if let l = entry.latest {
                     HStack(alignment: .firstTextBaseline, spacing: 3) {
                         Text(entry.valueText(l.mgdl))
-                            .font(.system(size: 40, weight: .black, design: .rounded))
+                            .font(.system(size: 38, weight: .black, design: .serif))
                             .minimumScaleFactor(0.6)
                             .lineLimit(1)
                         Text(entry.arrow(l.direction))
@@ -525,8 +533,8 @@ struct GlucoseWidgetView: View {
                     .foregroundStyle(entry.color(for: l))
 
                     Text("\(entry.deltaText.isEmpty ? entry.unitText : "\(entry.deltaText) \(entry.unitText)") · \(entry.agoText)")
-                        .font(.system(size: 11, weight: .medium, design: .rounded))
-                        .foregroundStyle(.secondary)
+                        .font(.system(size: 11, weight: .medium, design: .monospaced))
+                        .foregroundStyle(ashColor)
                         .lineLimit(1)
 
                     Spacer(minLength: 2)
@@ -534,48 +542,48 @@ struct GlucoseWidgetView: View {
                     if entry.pump.hasTelemetry {
                         VStack(alignment: .leading, spacing: 2) {
                             HStack(spacing: 6) {
-                                Label(String(format: "%.2f U", entry.pump.iobUnits), systemImage: "syringe.fill")
-                                    .font(.system(size: 10, weight: .bold, design: .rounded))
+                                Label(String(format: "%.2f U", entry.pump.iobUnits), systemImage: "drop.fill")
+                                    .font(.system(size: 10, weight: .bold, design: .monospaced))
                                     .foregroundStyle(cyanColor)
                                 if entry.pump.activeBasalRate > 0 {
                                     Text(String(format: "%.2f U/h", entry.pump.activeBasalRate))
-                                        .font(.system(size: 10, weight: .semibold, design: .rounded))
-                                        .foregroundStyle(.purple)
+                                        .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                                        .foregroundStyle(Color(red: 0.75, green: 0.54, blue: 0.92))
                                 }
                             }
                             HStack(spacing: 6) {
                                 if entry.pump.reservoirUnits > 0 {
                                     Text("\(Int(entry.pump.reservoirUnits))U cart")
-                                        .font(.system(size: 9, weight: .medium, design: .rounded))
-                                        .foregroundStyle(.secondary)
+                                        .font(.system(size: 9, weight: .medium, design: .monospaced))
+                                        .foregroundStyle(ashColor)
                                 }
                                 if entry.pump.batteryPercent > 0 {
                                     Text("⚡\(entry.pump.batteryPercent)%")
-                                        .font(.system(size: 9, weight: .medium, design: .rounded))
-                                        .foregroundStyle(.secondary)
+                                        .font(.system(size: 9, weight: .medium, design: .monospaced))
+                                        .foregroundStyle(ashColor)
                                 }
                             }
                         }
                     } else {
                         Text("TIR \(entry.timeInRangePercent)% · Avg \(entry.averageText)")
-                            .font(.system(size: 10, weight: .semibold, design: .rounded))
+                            .font(.system(size: 10, weight: .semibold, design: .monospaced))
                             .foregroundStyle(cyanColor)
                     }
                 } else {
                     noData
                 }
             }
-            .frame(maxWidth: 138, alignment: .leading)
+            .frame(maxWidth: 142, alignment: .leading)
 
             if let l = entry.latest {
                 VStack(alignment: .leading, spacing: 4) {
                     HStack {
                         Text("LAST 3 HOURS")
-                            .font(.system(size: 10, weight: .bold, design: .rounded))
-                            .foregroundStyle(.secondary)
+                            .font(.system(size: 9, weight: .heavy, design: .serif))
+                            .foregroundStyle(ashColor)
                         Spacer()
                         Text("TIR \(entry.timeInRangePercent)%")
-                            .font(.system(size: 10, weight: .bold, design: .rounded))
+                            .font(.system(size: 10, weight: .bold, design: .monospaced))
                             .foregroundStyle(.green)
                     }
                     Sparkline(
@@ -599,17 +607,17 @@ struct GlucoseWidgetView: View {
                                 .fill(entry.isStale ? Color.yellow : Color.green)
                                 .frame(width: 7, height: 7)
                             Text("DEXCOM G7 + T:SLIM X2")
-                                .font(.system(size: 11, weight: .bold, design: .rounded))
-                                .foregroundStyle(.secondary)
+                                .font(.system(size: 10, weight: .heavy, design: .serif))
+                                .foregroundStyle(ashColor)
                         }
                         HStack(alignment: .firstTextBaseline, spacing: 4) {
                             Text(entry.valueText(l.mgdl))
-                                .font(.system(size: 46, weight: .black, design: .rounded))
+                                .font(.system(size: 46, weight: .black, design: .serif))
                             Text(entry.arrow(l.direction))
                                 .font(.system(size: 26, weight: .bold))
                             Text(entry.unitText)
-                                .font(.system(size: 13, weight: .semibold, design: .rounded))
-                                .foregroundStyle(.secondary)
+                                .font(.system(size: 13, weight: .semibold, design: .monospaced))
+                                .foregroundStyle(ashColor)
                         }
                         .foregroundStyle(entry.color(for: l))
                     }
@@ -617,22 +625,22 @@ struct GlucoseWidgetView: View {
                     VStack(alignment: .trailing, spacing: 3) {
                         if !entry.deltaText.isEmpty {
                             Text("\(entry.deltaText) \(entry.unitText)")
-                                .font(.system(size: 14, weight: .bold, design: .rounded))
-                                .foregroundStyle(.white)
+                                .font(.system(size: 13, weight: .bold, design: .monospaced))
+                                .foregroundStyle(boneColor)
                         }
                         Text(entry.agoText)
                             .font(.system(size: 12, weight: .medium, design: .rounded))
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(ashColor)
                         Text("TIR \(entry.timeInRangePercent)% · Avg \(entry.averageText)")
-                            .font(.system(size: 11, weight: .bold, design: .rounded))
+                            .font(.system(size: 11, weight: .bold, design: .monospaced))
                             .foregroundStyle(.green)
                     }
                 }
 
                 VStack(alignment: .leading, spacing: 4) {
                     Text("LAST 6 HOURS")
-                        .font(.system(size: 10, weight: .bold, design: .rounded))
-                        .foregroundStyle(.secondary)
+                        .font(.system(size: 9, weight: .heavy, design: .serif))
+                        .foregroundStyle(ashColor)
                     Sparkline(
                         readings: entry.readings(lastHours: 6.0),
                         lowMgdl: entry.lowMgdl,
@@ -643,11 +651,11 @@ struct GlucoseWidgetView: View {
                 .frame(maxHeight: .infinity)
 
                 if entry.pump.hasTelemetry {
-                    HStack(spacing: 10) {
+                    HStack(spacing: 8) {
                         statPill(title: "ACTIVE IOB", value: String(format: "%.2f U", entry.pump.iobUnits), color: cyanColor)
-                        statPill(title: "BASAL", value: String(format: "%.2f U/h", entry.pump.activeBasalRate), color: .purple)
+                        statPill(title: "BASAL", value: String(format: "%.2f U/h", entry.pump.activeBasalRate), color: Color(red: 0.75, green: 0.54, blue: 0.92))
                         statPill(title: "CARTRIDGE", value: "\(Int(entry.pump.reservoirUnits)) U", color: .green)
-                        statPill(title: "BATTERY", value: "\(entry.pump.batteryPercent)%", color: .mint)
+                        statPill(title: "BATTERY", value: "\(entry.pump.batteryPercent)%", color: .orange)
                     }
                 }
             } else {
@@ -661,10 +669,10 @@ struct GlucoseWidgetView: View {
     private func statPill(title: String, value: String, color: Color) -> some View {
         VStack(alignment: .leading, spacing: 2) {
             Text(title)
-                .font(.system(size: 8, weight: .bold, design: .rounded))
-                .foregroundStyle(.secondary)
+                .font(.system(size: 8, weight: .bold, design: .serif))
+                .foregroundStyle(ashColor)
             Text(value)
-                .font(.system(size: 12, weight: .bold, design: .rounded))
+                .font(.system(size: 12, weight: .bold, design: .monospaced))
                 .foregroundStyle(color)
                 .lineLimit(1)
         }
@@ -720,7 +728,7 @@ struct GlucoseWidgetView: View {
                 )
                 .frame(height: 22)
             } else {
-                Text("GlucoPulse: no data")
+                Text("GlucoPulse: syncing…")
             }
         }
     }
@@ -730,30 +738,122 @@ struct GlucoseWidgetView: View {
             let iobPart = entry.pump.iobUnits > 0 ? String(format: " · IOB %.1fU", entry.pump.iobUnits) : ""
             return Text("🩸 \(entry.valueText(l.mgdl)) \(entry.arrow(l.direction)) (\(entry.agoText))\(iobPart)")
         }
-        return Text("GlucoPulse: no data")
+        return Text("GlucoPulse: syncing…")
     }
 }
 
-// MARK: - Widget Definition
+// MARK: - Dedicated Tandem t:slim X2 Pump Telemetry Widget
+
+struct PumpTelemetryWidgetView: View {
+    @Environment(\.widgetFamily) var family
+    let entry: GlucoseWidgetEntry
+
+    private let cyanColor = Color(red: 0.62, green: 0.78, blue: 0.94)
+    private let purpleColor = Color(red: 0.75, green: 0.54, blue: 0.92)
+    private let boneColor = Color(red: 0.94, green: 0.89, blue: 0.88)
+    private let ashColor = Color(red: 0.64, green: 0.55, blue: 0.57)
+
+    var body: some View {
+        if family == .systemMedium {
+            HStack(spacing: 12) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("TANDEM T:SLIM X2")
+                        .font(.system(size: 9, weight: .heavy, design: .serif))
+                        .foregroundStyle(ashColor)
+                    Text(String(format: "%.2f U", entry.pump.iobUnits))
+                        .font(.system(size: 32, weight: .black, design: .serif))
+                        .foregroundStyle(cyanColor)
+                    Text("Active Insulin on Board")
+                        .font(.system(size: 10, weight: .medium))
+                        .foregroundStyle(ashColor)
+                    Spacer(minLength: 2)
+                    Text(entry.pump.controlIQMode.isEmpty ? "Control-IQ Active" : entry.pump.controlIQMode)
+                        .font(.system(size: 10, weight: .bold))
+                        .foregroundStyle(purpleColor)
+                        .lineLimit(1)
+                }
+                Spacer()
+                VStack(alignment: .leading, spacing: 6) {
+                    pumpRow(icon: "waveform.path.ecg", label: "Basal", value: String(format: "%.2f U/hr", entry.pump.activeBasalRate), color: purpleColor)
+                    pumpRow(icon: "syringe.fill", label: "Cartridge", value: "\(Int(entry.pump.reservoirUnits)) U", color: .green)
+                    pumpRow(icon: "bolt.fill", label: "Battery", value: "\(entry.pump.batteryPercent)%", color: .orange)
+                    if let l = entry.latest {
+                        pumpRow(icon: "drop.fill", label: "G7 CGM", value: "\(entry.valueText(l.mgdl)) \(entry.arrow(l.direction))", color: entry.color(for: l))
+                    }
+                }
+            }
+        } else {
+            VStack(alignment: .leading, spacing: 4) {
+                HStack {
+                    Text("T:SLIM X2")
+                        .font(.system(size: 9, weight: .heavy, design: .serif))
+                        .foregroundStyle(ashColor)
+                    Spacer()
+                    Text("\(entry.pump.batteryPercent)%")
+                        .font(.system(size: 10, weight: .bold, design: .monospaced))
+                        .foregroundStyle(.orange)
+                }
+                Text(String(format: "%.2f U", entry.pump.iobUnits))
+                    .font(.system(size: 30, weight: .black, design: .serif))
+                    .foregroundStyle(cyanColor)
+                    .minimumScaleFactor(0.7)
+                    .lineLimit(1)
+                Text("Active IOB")
+                    .font(.system(size: 10, weight: .medium))
+                    .foregroundStyle(ashColor)
+                Spacer(minLength: 2)
+                HStack {
+                    Text(String(format: "%.2f U/h", entry.pump.activeBasalRate))
+                        .font(.system(size: 11, weight: .bold, design: .monospaced))
+                        .foregroundStyle(purpleColor)
+                    Spacer()
+                    Text("\(Int(entry.pump.reservoirUnits))U")
+                        .font(.system(size: 11, weight: .bold, design: .monospaced))
+                        .foregroundStyle(.green)
+                }
+            }
+        }
+    }
+
+    private func pumpRow(icon: String, label: String, value: String, color: Color) -> some View {
+        HStack(spacing: 6) {
+            Image(systemName: icon)
+                .font(.system(size: 10, weight: .bold))
+                .foregroundStyle(color)
+                .frame(width: 14)
+            Text(label)
+                .font(.system(size: 10, weight: .medium))
+                .foregroundStyle(ashColor)
+            Spacer()
+            Text(value)
+                .font(.system(size: 11, weight: .bold, design: .monospaced))
+                .foregroundStyle(boneColor)
+        }
+    }
+}
+
+// MARK: - Widget Definitions
+
+private let widgetGradient = LinearGradient(
+    colors: [
+        Color(red: 0.025, green: 0.010, blue: 0.016),
+        Color(red: 0.115, green: 0.032, blue: 0.058)
+    ],
+    startPoint: .topLeading,
+    endPoint: .bottomTrailing
+)
 
 struct GlucoPulseGlucoseWidget: Widget {
     let kind = "GlucoPulseGlucoseWidget"
 
     var body: some WidgetConfiguration {
-        AppIntentConfiguration(kind: kind, intent: GlucoseConfigIntent.self, provider: GlucoseProvider()) { entry in
+        StaticConfiguration(kind: kind, provider: GlucoseStaticProvider()) { entry in
             GlucoseWidgetView(entry: entry)
                 .containerBackground(for: .widget) {
-                    LinearGradient(
-                        colors: [
-                            Color(red: 0.03, green: 0.015, blue: 0.025),
-                            Color(red: 0.11, green: 0.035, blue: 0.065)
-                        ],
-                        startPoint: .topLeading,
-                        endPoint: .bottomTrailing
-                    )
+                    widgetGradient
                 }
         }
-        .configurationDisplayName("GlucoPulse T1D")
+        .configurationDisplayName("GlucoPulse CGM & IOB")
         .description("Live Dexcom G7 glucose, trend arrow, 3h/6h graph, and Tandem t:slim X2 IOB telemetry.")
         .supportedFamilies([
             .systemSmall,
@@ -766,9 +866,29 @@ struct GlucoPulseGlucoseWidget: Widget {
     }
 }
 
+struct GlucoPulsePumpWidget: Widget {
+    let kind = "GlucoPulsePumpWidget"
+
+    var body: some WidgetConfiguration {
+        StaticConfiguration(kind: kind, provider: GlucoseStaticProvider()) { entry in
+            PumpTelemetryWidgetView(entry: entry)
+                .containerBackground(for: .widget) {
+                    widgetGradient
+                }
+        }
+        .configurationDisplayName("GlucoPulse t:slim X2 Pump")
+        .description("Live Tandem t:slim X2 Active IOB, Control-IQ Basal rate, Cartridge insulin, and Battery.")
+        .supportedFamilies([
+            .systemSmall,
+            .systemMedium
+        ])
+    }
+}
+
 @main
 struct GlucoPulseWidgetBundle: WidgetBundle {
     var body: some Widget {
         GlucoPulseGlucoseWidget()
+        GlucoPulsePumpWidget()
     }
 }

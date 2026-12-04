@@ -233,13 +233,22 @@ final class GlucoStore: NSObject, ObservableObject {
     nonisolated static let batteryLevelCharUUID = CBUUID(string: "2A19")
 
     @Published var unit: GlucoseUnit {
-        didSet { UserDefaults.standard.set(unit.rawValue, forKey: Self.unitKey) }
+        didSet {
+            UserDefaults.standard.set(unit.rawValue, forKey: Self.unitKey)
+            syncSharedWidgetSnapshot()
+        }
     }
     @Published var lowMgdL: Int {
-        didSet { UserDefaults.standard.set(lowMgdL, forKey: Self.lowMgdLKey) }
+        didSet {
+            UserDefaults.standard.set(lowMgdL, forKey: Self.lowMgdLKey)
+            syncSharedWidgetSnapshot()
+        }
     }
     @Published var highMgdL: Int {
-        didSet { UserDefaults.standard.set(highMgdL, forKey: Self.highMgdLKey) }
+        didSet {
+            UserDefaults.standard.set(highMgdL, forKey: Self.highMgdLKey)
+            syncSharedWidgetSnapshot()
+        }
     }
     @Published var urgentLowMgdL: Int {
         didSet { UserDefaults.standard.set(urgentLowMgdL, forKey: Self.urgentLowMgdLKey) }
@@ -305,6 +314,7 @@ final class GlucoStore: NSObject, ObservableObject {
             if let data = try? JSONEncoder().encode(readings) {
                 UserDefaults.standard.set(data, forKey: Self.readingsKey)
             }
+            syncSharedWidgetSnapshot()
         }
     }
     @Published var pumpStatus: TandemPumpStatus {
@@ -313,6 +323,7 @@ final class GlucoStore: NSObject, ObservableObject {
             if let data = try? JSONEncoder().encode(pumpStatus) {
                 UserDefaults.standard.set(data, forKey: Self.pumpStatusKey)
             }
+            syncSharedWidgetSnapshot()
         }
     }
     @Published var pumpEvents: [PumpEvent] {
@@ -1445,7 +1456,46 @@ final class GlucoStore: NSObject, ObservableObject {
         readings = combined
             .filter { $0.timestamp >= cutoff }
             .sorted { $0.timestamp < $1.timestamp }
-        WidgetCenter.shared.reloadAllTimelines()
+        syncSharedWidgetSnapshot(reloadTimeline: true)
+    }
+
+    func syncSharedWidgetSnapshot(reloadTimeline: Bool = false) {
+        guard !isShowingSimulatedData else { return }
+        let sixHourCutoff = Date().addingTimeInterval(-6.5 * 3600)
+        let recentReadings: [GlucoSharedReading] = readings
+            .filter { $0.timestamp >= sixHourCutoff }
+            .suffix(96)
+            .map { r in
+                GlucoSharedReading(
+                    id: r.timestamp.timeIntervalSince1970 * 1000.0,
+                    date: r.timestamp,
+                    mgdl: Double(r.mgdL),
+                    direction: r.trend.rawValue
+                )
+            }
+        let sharedPump = GlucoSharedPump(
+            iobUnits: pumpStatus.iobUnits,
+            activeBasalRate: pumpStatus.activeBasalRate,
+            scheduledBasalRate: pumpStatus.scheduledBasalRate,
+            reservoirUnits: pumpStatus.reservoirUnits,
+            batteryPercent: pumpStatus.batteryPercent,
+            controlIQMode: pumpStatus.controlIQMode,
+            lastBolusUnits: pumpStatus.lastBolusUnits,
+            updatedAt: pumpStatus.lastSyncDate == .distantPast ? Date() : pumpStatus.lastSyncDate
+        )
+        let snap = GlucoSharedSnapshot(
+            updatedAt: Date(),
+            isMmolL: unit == .mmolL,
+            lowMgdL: lowMgdL,
+            highMgdL: highMgdL,
+            nightscoutURL: nightscoutURL,
+            readings: recentReadings,
+            pump: sharedPump
+        )
+        GlucoSharedBridge.save(snap)
+        if reloadTimeline {
+            WidgetCenter.shared.reloadAllTimelines()
+        }
     }
 
     func startDirectG7BLE() {
@@ -1850,7 +1900,7 @@ final class GlucoStore: NSObject, ObservableObject {
             req.setValue("application/json", forHTTPHeaderField: "Content-Type")
             req.httpBody = try JSONSerialization.data(withJSONObject: payload)
             _ = try await URLSession.shared.data(for: req)
-            WidgetCenter.shared.reloadAllTimelines()
+            syncSharedWidgetSnapshot(reloadTimeline: true)
         } catch {}
     }
 
@@ -1874,7 +1924,7 @@ final class GlucoStore: NSObject, ObservableObject {
             req.setValue("application/json", forHTTPHeaderField: "Content-Type")
             req.httpBody = try JSONSerialization.data(withJSONObject: payload)
             _ = try await URLSession.shared.data(for: req)
-            WidgetCenter.shared.reloadAllTimelines()
+            syncSharedWidgetSnapshot(reloadTimeline: true)
         } catch {}
     }
 

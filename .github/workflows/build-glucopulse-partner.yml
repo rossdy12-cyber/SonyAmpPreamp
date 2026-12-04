@@ -1,0 +1,75 @@
+name: Build GlucoPulse Partner IPA (Follower App + WidgetKit)
+
+on:
+  push:
+    branches: [ main, master ]
+    paths:
+      - 'GlucoPulsePartner/**'
+      - '.github/workflows/build-glucopulse-partner.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: glucopulse-partner-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build-glucopulse-partner:
+    runs-on: macos-15-intel
+    timeout-minutes: 60
+    steps:
+      - name: Checkout Source
+        uses: actions/checkout@v4
+
+      - name: Generate Xcode Project & Build GlucoPulsePartner + GlucoPulsePartnerWidget
+        working-directory: GlucoPulsePartner
+        run: |
+          set -euo pipefail
+          if ! command -v xcodegen &> /dev/null; then
+            brew install xcodegen
+          fi
+          xcodegen generate
+          xcodebuild clean build \
+            -project GlucoPulsePartner.xcodeproj \
+            -target GlucoPulsePartner \
+            -configuration Release \
+            -sdk iphoneos \
+            SYMROOT="$PWD/build" \
+            CODE_SIGN_IDENTITY="" \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGNING_ALLOWED=NO
+
+      - name: Package Payload into GlucoPulsePartner.ipa
+        working-directory: GlucoPulsePartner
+        run: |
+          set -euo pipefail
+          rm -rf out && mkdir -p out/Payload
+          cp -R "build/Release-iphoneos/GlucoPulsePartner.app" out/Payload/
+          ls -la "out/Payload/GlucoPulsePartner.app/PlugIns"
+          cd out && zip -r9 GlucoPulsePartner.ipa Payload
+          rm -rf Payload
+
+      - name: Upload GlucoPulsePartner IPA Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: GlucoPulsePartner-ipa
+          path: GlucoPulsePartner/out/GlucoPulsePartner.ipa
+          if-no-files-found: error
+
+      - name: Publish IPA to store-upload release (NAS relay signs + publishes)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        working-directory: GlucoPulsePartner
+        run: |
+          set -euo pipefail
+          VERSION=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' build/Release-iphoneos/GlucoPulsePartner.app/Info.plist)
+          IPA="GlucoPulsePartner__app.truenas.glucopulse.partner__${VERSION}.ipa"
+          cp out/GlucoPulsePartner.ipa "out/${IPA}"
+          TAG="store-upload"
+          if ! gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --title "Store Upload" --notes "Unsigned IPAs for the NAS relay to sign and publish"
+          fi
+          gh release upload "$TAG" "out/${IPA}" --repo "$GITHUB_REPOSITORY" --clobber
+          echo "RELEASED: ${IPA} - the NAS relay will sign and publish it."
